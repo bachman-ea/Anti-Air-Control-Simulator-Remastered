@@ -85,6 +85,9 @@ class GameObject(ABC):
     def draw(self):
         pass
 
+    def on_unpause(self, pause_duration: int):
+        pass
+
 class GameHandler:
     def __init__(self):
         self.gameobjects = list()
@@ -159,13 +162,14 @@ class Plane(GameObject):
             self.spotted = spotted
         if (not self.allow_takedown and (self.position-window_center).length()<=H/4): flyRuler.check_plane(self)
         if (self.get_back): 
-            pg.draw.line(screen, (0, 255, 0), self.position, self.return_point)
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
                 self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.001), pg.math.lerp(self.direction.y, target.y, 0.001)))
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
+        if self.get_back:
+            pg.draw.line(screen, (0, 120, 0), self.position, self.return_point)
         if self.selected:
             out1, out2 = get_intersection_points(window_center, (W-100)/2, self.position, self.direction)
             in1, in2 = get_intersection_points(window_center, (W-100)/4, self.position, self.direction)
@@ -245,6 +249,10 @@ class Rocket(GameObject):
         elif not hasattr(self, "direction"):
             self.direction = Vector2(0, -1)
 
+    def on_unpause(self, pause_duration: int):
+        self.launch_tick += pause_duration
+        self.time_since_smoke += pause_duration
+
 class Explosion(GameObject):
     def __init__(self, position):
         super().__init__(position, 2)
@@ -281,6 +289,9 @@ class Smoke(GameObject):
 
     def draw(self):
         pg.draw.circle(screen, self.color, self.position, self.radius)
+
+    def on_unpause(self, pause_duration: int):
+        self.spawntick += pause_duration
 
 class Detection(GameObject):
     def __init__(self, position):
@@ -334,7 +345,6 @@ class FlyRuler:
             )
             if not duplicate:
                 self.rules.append(rule)
-                self.draw()
                 self.check_planes()
                 return
 
@@ -342,7 +352,6 @@ class FlyRuler:
         if len(self.rules) == 0:
             return
         self.rules.remove(choice(self.rules))
-        self.draw()
         self.check_planes()
 
     def check_planes(self):
@@ -357,12 +366,11 @@ class FlyRuler:
 
     
     def draw(self):
-        pg.draw.rect(screen, (0,0,0), (self.draw_point.x, self.draw_point.y, W, H))
         renderText(" NO-FLY LIST", (255, 255, 255), self.draw_point)
-        i = 0
-        for rule in self.rules:
-            i += 1
-            renderText(f"{rule.country}.{rule.purpose}.{rule.zone}", (255, 255, 255), self.draw_point+Vector2(0, 24*i))
+        for i, rule in enumerate(self.rules, start=1):
+            y = self.draw_point.y + 24 * i
+            if y + 18 <= H:
+                renderText(f"{rule.country}.{rule.purpose}.{rule.zone}", (255, 255, 255), Vector2(self.draw_point.x, y))
 
 class Score:
     def __init__(self):
@@ -460,7 +468,7 @@ last_rule_change = 2500
 score: Score = Score()
 
 paused: bool = False
-paused_time: float = False
+paused_time: int = 0
 # Game Cycle
 play = True
 while play:
@@ -472,17 +480,18 @@ while play:
                 play = False
             if event.type == pg.KEYDOWN:
                 if (event.key == pg.K_ESCAPE):
-                    paused_time -= abs(pg.time.get_ticks())
-                    last_plane += paused_time
-                    last_rule_change += paused_time
+                    pause_duration = pg.time.get_ticks() - paused_time
+                    last_plane += pause_duration
+                    last_rule_change += pause_duration
+                    for obj in gamehandler.get():
+                        obj.on_unpause(pause_duration)
                     paused = False
         
-        renderText("PAUSED", (255, 255, 255), (W/2, H/2))
+        renderText("PAUSED", (255, 255, 255), Vector2((W - 100) / 2 - 32, H / 2 - 10))
         clock.tick(FPS)
         pg.display.flip()
     
-    pg.draw.rect(screen, (0,0,0), (0, 0, 500, 500))
-    pg.draw.rect(screen, (0,0,0), (500, 0, W, 110))
+    screen.fill((0, 0, 0))
     # Update
     mouse_position = Vector2(pg.mouse.get_pos())
 
@@ -540,6 +549,7 @@ while play:
     pg.draw.line(screen, (0, 150, 0), (W-100, 112), (W, 112), 4)
 
     radar.draw()
+    flyRuler.draw()
     gamehandler.draw()
     
     clock.tick(FPS)
