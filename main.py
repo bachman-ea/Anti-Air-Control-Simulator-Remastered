@@ -168,15 +168,39 @@ class Plane(GameObject):
         self.number = f"{randint(1,99999):05d}"
         self.spotted: bool = False
         self.allow_takedown: bool = False
+        self.confirmed_violator: bool = False
 
         self.get_back: bool = False
-        self.allow_back: bool = True if random() <= 0.65 else False
+        self.rerouted: bool = False
+        self.reroute_dir: Vector2 = Vector2(0, 0)
+        self.refused_detour: bool = False
+        self.allow_back: bool = True if random() <= (0.65 if self.purpose == "CIVIL" else 0.40) else False
         self.radio_attempted: bool = False
+
+    def will_enter_center(self) -> bool:
+        to_center = window_center - self.position
+        if to_center.length() <= H / 4:
+            return True
+        proj = to_center.dot(self.direction)
+        if proj <= 0:
+            return False
+        closest = self.position + self.direction * proj
+        return (closest - window_center).length() <= H / 4
+
+    def start_reroute(self):
+        radial = safe_normalize(self.position - window_center)
+        if radial.length_squared() == 0:
+            radial = Vector2(0, -1)
+        t1 = radial.rotate(90)
+        t2 = radial.rotate(-90)
+        tangent = t1 if t1.dot(self.direction) >= t2.dot(self.direction) else t2
+        self.reroute_dir = safe_normalize(tangent + radial * 0.45)
+        self.rerouted = True
 
     def update(self):
         self.position += self.direction*self.speed
         if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W - 100):
-            if (self.get_back):
+            if (self.get_back or (self.rerouted and not self.allow_takedown)):
                 score.add(30)
                 score.turned_back += 1
                 spawn_score_popup(self.position, 30)
@@ -206,6 +230,8 @@ class Plane(GameObject):
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
                 self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.015), pg.math.lerp(self.direction.y, target.y, 0.015)))
+        elif (self.rerouted and self.reroute_dir.length_squared() > 0):
+            self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, self.reroute_dir.x, 0.08), pg.math.lerp(self.direction.y, self.reroute_dir.y, 0.08)))
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
@@ -225,7 +251,7 @@ class Plane(GameObject):
         else:
             pg.draw.line(screen, (0, 200, 0), self.position, self.position+self.direction*20)
         pg.draw.circle(screen, self.selected_color if self.selected else self.default_color, self.position, 2.5)
-        if (self.allow_takedown): pg.draw.circle(screen, (255, 0, 0), self.position, 10, 2)
+        if (self.confirmed_violator): pg.draw.circle(screen, (255, 0, 0), self.position, 10, 2)
     
     def takedown(self):
         if (self.position-window_center).length() <= 250 and self.spotted:
@@ -241,24 +267,41 @@ class Plane(GameObject):
         gamehandler.remove(self)
 
     def on_message(self):
-        if self.get_back:
+        if self.get_back or self.rerouted:
             return
-        if self.purpose != "CIVIL":
-            gamehandler.add(FloatingText("NO REPLY", (255, 180, 0), self.position))
+        if self.confirmed_violator:
+            gamehandler.add(FloatingText("HOSTILE", (255, 90, 90), self.position))
             return
-        if not self.allow_takedown:
-            gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
+
+        if self.allow_takedown:
+            self.radio_attempted = True
+            if self.purpose == "CIVIL" and self.allow_back:
+                self.get_back = True
+                self.confirmed_violator = False
+                play_sound(sound_selection)
+                gamehandler.add(FloatingText("RTB", (0, 220, 255), self.position))
+            else:
+                self.confirmed_violator = True
+                msg = "HOSTILE" if self.purpose != "CIVIL" else "REFUSED"
+                gamehandler.add(FloatingText(msg, (255, 90, 90), self.position))
             return
-        if self.radio_attempted:
-            gamehandler.add(FloatingText("REFUSED", (255, 90, 90), self.position))
+
+        # Pre-entry warning for CNR-restricted planes still outside the central zone
+        if flyRuler.matches_center_rule(self) and self.will_enter_center():
+            self.radio_attempted = True
+            if self.allow_back:
+                self.start_reroute()
+                play_sound(sound_selection)
+                gamehandler.add(FloatingText("REROUTED", (0, 220, 255), self.position))
+            else:
+                self.refused_detour = True
+                self.allow_takedown = True
+                self.confirmed_violator = True
+                gamehandler.add(FloatingText("REFUSED", (255, 90, 90), self.position))
             return
+
         self.radio_attempted = True
-        if self.allow_back:
-            self.get_back = True
-            play_sound(sound_selection)
-            gamehandler.add(FloatingText("RTB", (0, 220, 255), self.position))
-        else:
-            gamehandler.add(FloatingText("REFUSED", (255, 90, 90), self.position))
+        gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
 
 class Rocket(GameObject):
     def __init__(self, target: Plane):
@@ -408,6 +451,8 @@ class Rule:
 
     
     def check(self, plane: Plane):
+        if self.zone == "CNR" and plane.rerouted:
+            return
         dist = (window_center-plane.position).length()
         if (self.country == plane.country and (True if self.zone == "ALL" else (H/4 >= dist)) and (self.purpose == plane.purpose or self.purpose == "ALL")):
             plane.allow_takedown = True
@@ -448,11 +493,28 @@ class FlyRuler:
         self.rules.remove(choice(self.rules))
         self.check_planes()
 
+    def matches_center_rule(self, plane: Plane) -> bool:
+        return any(
+            rule.zone == "CNR"
+            and rule.country == plane.country
+            and (rule.purpose == plane.purpose or rule.purpose == "ALL")
+            for rule in self.rules
+        )
+
     def check_planes(self):
         planes = [x for x in gamehandler.get() if type(x) is Plane]
         for plane in planes:
+            was_allowed = plane.allow_takedown
             plane.allow_takedown = False
             self.check_plane(plane)
+            if plane.refused_detour and self.matches_center_rule(plane):
+                plane.allow_takedown = True
+            if not plane.allow_takedown:
+                plane.confirmed_violator = False
+                if was_allowed and not plane.get_back and not plane.rerouted:
+                    plane.radio_attempted = False
+            elif not was_allowed and not plane.get_back and not plane.rerouted and not plane.confirmed_violator:
+                plane.radio_attempted = False
 
     def check_plane(self, plane: Plane):
         for rule in self.rules:
