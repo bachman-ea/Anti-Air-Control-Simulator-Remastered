@@ -320,24 +320,36 @@ class FlyRuler:
         return FlyRuler.countryes
     
     def rule_add_random(self):
-        rule = Rule(choice(self.countryes), choice(self.purposes) if random() <= 0.65 else "ALL", choice("ALL CNR".split()))
-        if(self.rules.__len__() > 0):
-            for i in self.rules:
-                if ( (i.country == rule.country and i.purpose == rule.purpose and (i.zone == rule.zone or (rule.zone == "ALL" and i.zone == "CNR") ) ) ): return self.rule_add_random
-        self.rules.append(rule)
-        self.draw()
-        self.check_planes()
+        for _ in range(50):
+            rule = Rule(
+                choice(self.countryes),
+                choice(self.purposes) if random() <= 0.65 else "ALL",
+                choice(("ALL", "CNR")),
+            )
+            duplicate = any(
+                i.country == rule.country
+                and (i.purpose == rule.purpose or i.purpose == "ALL")
+                and (i.zone == rule.zone or i.zone == "ALL")
+                for i in self.rules
+            )
+            if not duplicate:
+                self.rules.append(rule)
+                self.draw()
+                self.check_planes()
+                return
 
     def rule_remove_random(self):
-        if (self.rules.__len__() == 0): return
+        if len(self.rules) == 0:
+            return
         self.rules.remove(choice(self.rules))
         self.draw()
         self.check_planes()
 
     def check_planes(self):
-        planes = list(filter(lambda x: type(x) is Plane, gamehandler.get()))
-        for rule in self.rules:
-            map(rule.check, planes)
+        planes = [x for x in gamehandler.get() if type(x) is Plane]
+        for plane in planes:
+            plane.allow_takedown = False
+            self.check_plane(plane)
 
     def check_plane(self, plane: Plane):
         for rule in self.rules:
