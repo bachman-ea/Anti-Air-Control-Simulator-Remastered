@@ -33,11 +33,18 @@ def renderText(text: str, color: tuple[int, int, int], position: Vector2):
     content = pg.font.SysFont("Arial", 16, False, False).render(text, True, color)
     screen.blit(content, position)
 
+def safe_normalize(vec: Vector2) -> Vector2:
+    if vec.length_squared() == 0:
+        return Vector2(0, 0)
+    return vec.normalize()
+
 def get_intersection_points(center, radius, point, direction):
     px, py = point
     cx, cy = center
     dx, dy = direction
     a = dx**2 + dy**2
+    if a == 0:
+        return None, None
     b = 2 * ((px - cx) * dx + (py - cy) * dy)
     c = (px - cx)**2 + (py - cy)**2 - radius**2
     discriminant = b**2 - 4*a*c
@@ -110,10 +117,12 @@ class GameHandler:
 
 class Plane(GameObject):
     def __init__(self):
-        self.start_side: int = randint(0,1)*H
-        self.return_point: Vector2 = Vector2(randint(0, W*0.85), self.start_side)
-        super().__init__(Vector2((W-100)*random(), self.start_side), 3)
-        self.direction = (Vector2((W-100)*random(), H if self.position.y == 0 else 0) - self.position).normalize()
+        self.start_side: int = randint(0, 1) * H
+        self.return_point: Vector2 = Vector2(randint(0, W - 100), self.start_side)
+        super().__init__(Vector2((W - 100) * random(), self.start_side), 3)
+        self.direction = safe_normalize(Vector2((W - 100) * random(), H if self.position.y == 0 else 0) - self.position)
+        if self.direction.length_squared() == 0:
+            self.direction = Vector2(0, 1 if self.start_side == 0 else -1)
         self.speed = random()/6
         self.selected = False
         self.default_color = (0, 255, 0)
@@ -129,7 +138,7 @@ class Plane(GameObject):
 
     def update(self):
         self.position += self.direction*self.speed
-        if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W*0.85):
+        if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W - 100):
             if (self.get_back):
                 score.add(30)
             else:
@@ -148,15 +157,18 @@ class Plane(GameObject):
         if (not self.allow_takedown and (self.position-window_center).length()<=H/4): flyRuler.check_plane(self)
         if (self.get_back): 
             pg.draw.line(screen, (0, 255, 0), self.position, self.return_point)
-            target = (self.return_point-self.position).normalize()
-            self.direction = Vector2(pg.math.lerp(self.direction.x, target.x, 0.001), pg.math.lerp(self.direction.y, target.y, 0.001)) 
+            target = safe_normalize(self.return_point - self.position)
+            if target.length_squared() > 0:
+                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.001), pg.math.lerp(self.direction.y, target.y, 0.001)))
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
         if self.selected:
             out1, out2 = get_intersection_points(window_center, (W-100)/2, self.position, self.direction)
             in1, in2 = get_intersection_points(window_center, (W-100)/4, self.position, self.direction)
-            if (in1 is None or in2 is None):
+            if (out1 is None or out2 is None):
+                pg.draw.line(screen, (0, 200, 0), self.position, self.position+self.direction*20)
+            elif (in1 is None or in2 is None):
                 pg.draw.line(screen, (0, 200, 0), out1, out2)
             else:
                 pg.draw.line(screen, (0, 200, 0), out1, in1)
@@ -219,7 +231,11 @@ class Rocket(GameObject):
         gamehandler.remove(self)
 
     def calculateDirection(self):
-        self.direction = (self.target.position - self.position).normalize()
+        direction = safe_normalize(self.target.position - self.position)
+        if direction.length_squared() > 0:
+            self.direction = direction
+        elif not hasattr(self, "direction"):
+            self.direction = Vector2(0, -1)
 
 class Explosion(GameObject):
     def __init__(self, position):
@@ -370,8 +386,9 @@ class Radar:
         self.selected_plane = None
 
     def destroy_rocket(self, position: Vector2):
-        rocket = gamehandler.findClosest(Rocket, event.pos)
-        if (not (rocket is None) and (rocket.position - event.pos).length() <= 10):
+        pos = Vector2(position)
+        rocket = gamehandler.findClosest(Rocket, pos)
+        if (not (rocket is None) and (rocket.position - pos).length() <= 10):
             rocket.explode()
 
     def send_message(self):
@@ -384,10 +401,11 @@ class Radar:
             renderText(f"P:[{int(self.selected_plane.position.x):3d}, {int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(W*0.85, 56))
             renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):04d}, {int(self.selected_plane.direction.y*self.selected_plane.speed*100):04d}]", (255, 255, 255), Vector2(W*0.85, 72))
             renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(W*0.85, 88))
-            norm: Vector2 = (self.selected_plane.position-window_center).normalize()
-            dist: Vector2 = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
-            pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*250+window_center+norm.rotate(90)*5, norm*250+window_center-norm.rotate(90)*5])
-            pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
+            norm: Vector2 = safe_normalize(self.selected_plane.position - window_center)
+            if norm.length_squared() > 0:
+                dist: float = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
+                pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*250+window_center+norm.rotate(90)*5, norm*250+window_center-norm.rotate(90)*5])
+                pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
         elif not (mouse_position-window_center).length() == 0:
             norm: Vector2 = (mouse_position-window_center).normalize()
             dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*250
