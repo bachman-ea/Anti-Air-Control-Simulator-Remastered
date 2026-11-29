@@ -12,6 +12,11 @@ def resource_path(relative_path: str) -> str:
 
 # PyGame Configuration
 W, H = 600, 500
+PLAYFIELD_WIDTH = W - 100
+RADAR_RADIUS = H / 2
+RADAR_VISION_RADIUS = 245
+CENTER_ZONE_RADIUS = H / 4
+MAP_RADIUS = RADAR_VISION_RADIUS + 20
 FPS = 60
 
 # PyGame initializing
@@ -221,16 +226,16 @@ class Plane(GameObject):
 
     def will_enter_center(self) -> bool:
         to_center = window_center - self.position
-        if to_center.length() <= H / 4:
+        if to_center.length() <= CENTER_ZONE_RADIUS:
             return True
         proj = to_center.dot(self.direction)
         if proj <= 0:
             return False
         closest = self.position + self.direction * proj
-        return (closest - window_center).length() <= H / 4
+        return (closest - window_center).length() <= CENTER_ZONE_RADIUS
 
     def start_reroute(self):
-        r_safe = H / 4 + 28
+        r_safe = CENTER_ZONE_RADIUS + 28
         p_vec = self.position - window_center
         d_vec = self.destination - window_center
         a_p = math.atan2(p_vec.y, p_vec.x)
@@ -287,13 +292,13 @@ class Plane(GameObject):
             spotted = is_point_in_triangle(
             self.position, 
             window_center, 
-            window_center+Vector2(math.cos(radar.radar_tick/Radar.radar_speed_tick), math.sin(radar.radar_tick/Radar.radar_speed_tick))*245,
-            window_center+Vector2(math.cos((radar.radar_tick-200)/Radar.radar_speed_tick), math.sin((radar.radar_tick-200)/Radar.radar_speed_tick))*245)
+            window_center+Vector2(math.cos(radar.radar_tick/Radar.radar_speed_tick), math.sin(radar.radar_tick/Radar.radar_speed_tick))*RADAR_VISION_RADIUS,
+            window_center+Vector2(math.cos((radar.radar_tick-200)/Radar.radar_speed_tick), math.sin((radar.radar_tick-200)/Radar.radar_speed_tick))*RADAR_VISION_RADIUS)
             if (spotted): 
                 play_sound(sound_detection)
                 gamehandler.add(Detection(self.position))
             self.spotted = spotted
-        if (not self.allow_takedown and (self.position-window_center).length()<=H/4): flyRuler.check_plane(self)
+        if (not self.allow_takedown and (self.position-window_center).length()<=CENTER_ZONE_RADIUS): flyRuler.check_plane(self)
         if (self.get_back): 
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
@@ -306,14 +311,14 @@ class Plane(GameObject):
                 self.direction = turn_towards(self.direction, target, 0.55 + self.speed * 4.0)
 
     def draw(self):
-        if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
+        if ((window_center-self.position).length() > RADAR_VISION_RADIUS or ((window_center-self.position).length() <= RADAR_VISION_RADIUS and not self.spotted)): return
         if self.get_back:
             pg.draw.line(screen, (0, 120, 0), self.position, self.return_point)
         elif self.rerouted and self.reroute_waypoints:
             pg.draw.lines(screen, (0, 140, 180), False, [self.position] + self.reroute_waypoints)
         if self.selected:
-            out1, out2 = get_intersection_points(window_center, (W-100)/2, self.position, self.direction)
-            in1, in2 = get_intersection_points(window_center, (W-100)/4, self.position, self.direction)
+            out1, out2 = get_intersection_points(window_center, RADAR_RADIUS, self.position, self.direction)
+            in1, in2 = get_intersection_points(window_center, CENTER_ZONE_RADIUS, self.position, self.direction)
             if (out1 is None or out2 is None):
                 pg.draw.line(screen, (0, 200, 0), self.position, self.position+self.direction*20)
             elif (in1 is None or in2 is None):
@@ -328,7 +333,7 @@ class Plane(GameObject):
         if (self.confirmed_violator): pg.draw.circle(screen, (255, 0, 0), self.position, 10, 2)
     
     def takedown(self):
-        if (self.position-window_center).length() <= 250 and self.spotted:
+        if (self.position-window_center).length() <= RADAR_RADIUS and self.spotted:
             if self.allow_takedown:
                 delta = 10 if self.purpose == "CIVIL" else 25
                 score.add(delta)
@@ -554,7 +559,7 @@ class Rule:
         if self.zone == "CNR" and plane.rerouted:
             return
         dist = (window_center-plane.position).length()
-        if (self.country == plane.country and (True if self.zone == "ALL" else (H/4 >= dist)) and (self.purpose == plane.purpose or self.purpose == "ALL")):
+        if (self.country == plane.country and (True if self.zone == "ALL" else (CENTER_ZONE_RADIUS >= dist)) and (self.purpose == plane.purpose or self.purpose == "ALL")):
             plane.allow_takedown = True
 
 class FlyRuler:
@@ -715,17 +720,17 @@ class Radar:
             norm: Vector2 = safe_normalize(self.selected_plane.position - window_center)
             if norm.length_squared() > 0:
                 dist: float = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
-                pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*250+window_center+norm.rotate(90)*5, norm*250+window_center-norm.rotate(90)*5])
+                pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
                 pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
         elif not (mouse_position-window_center).length() == 0:
             norm: Vector2 = (mouse_position-window_center).normalize()
-            dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*250
-            pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*250+window_center+norm.rotate(90)*5, norm*250+window_center-norm.rotate(90)*5])
+            dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*RADAR_RADIUS
+            pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
             pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
-        pg.draw.circle(screen, (0, 150, 0), window_center, H/2, 5)
-        pg.draw.circle(screen, (0, 150, 0), window_center, H/4, 2)
-        pg.draw.line(screen, (0, 150, 0), window_center, window_center+Vector2(math.cos(self.radar_tick/Radar.radar_speed_tick), math.sin(self.radar_tick/Radar.radar_speed_tick))*245)
-        pg.draw.line(screen, (0, 50, 0), window_center, window_center+Vector2(math.cos((self.radar_tick-200)/Radar.radar_speed_tick), math.sin((self.radar_tick-200)/Radar.radar_speed_tick))*245)
+        pg.draw.circle(screen, (0, 150, 0), window_center, RADAR_RADIUS, 5)
+        pg.draw.circle(screen, (0, 150, 0), window_center, CENTER_ZONE_RADIUS, 2)
+        pg.draw.line(screen, (0, 150, 0), window_center, window_center+Vector2(math.cos(self.radar_tick/Radar.radar_speed_tick), math.sin(self.radar_tick/Radar.radar_speed_tick))*RADAR_VISION_RADIUS)
+        pg.draw.line(screen, (0, 50, 0), window_center, window_center+Vector2(math.cos((self.radar_tick-200)/Radar.radar_speed_tick), math.sin((self.radar_tick-200)/Radar.radar_speed_tick))*RADAR_VISION_RADIUS)
     
 
 
@@ -900,7 +905,9 @@ def main():
 
         radar.draw()
         flyRuler.draw()
+        screen.set_clip(pg.Rect(0, 0, PLAYFIELD_WIDTH - 2, H))
         gamehandler.draw()
+        screen.set_clip(None)
         cd = radar.radio_cooldown_remaining()
         radio_label = f"RADIO: {cd:.1f}s" if cd > 0 else "RADIO: READY"
         radio_color = (255, 180, 0) if cd > 0 else (0, 200, 0)
