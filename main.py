@@ -178,13 +178,16 @@ class Plane(GameObject):
         if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W - 100):
             if (self.get_back):
                 score.add(30)
+                score.turned_back += 1
                 spawn_score_popup(self.position, 30)
             else:
                 if not self.allow_takedown:
                     score.add(10)
+                    score.cleared_safe += 1
                     spawn_score_popup(self.position, 10)
                 else:
                     score.sub(25)
+                    score.mistakes += 1
                     spawn_score_popup(self.position, -25)
             gamehandler.remove(self)
             return
@@ -229,9 +232,11 @@ class Plane(GameObject):
             if self.allow_takedown:
                 delta = 10 if self.purpose == "CIVIL" else 25
                 score.add(delta)
+                score.takedowns += 1
             else:
                 delta = -(25 if self.purpose == "CIVIL" else 60)
                 score.sub(abs(delta))
+                score.mistakes += 1
             spawn_score_popup(self.position, delta)
         gamehandler.remove(self)
 
@@ -463,7 +468,14 @@ class FlyRuler:
 
 class Score:
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.score = 0
+        self.takedowns = 0
+        self.turned_back = 0
+        self.cleared_safe = 0
+        self.mistakes = 0
     
     def add(self, value: int):
         self.score += abs(value)
@@ -545,16 +557,34 @@ class Radar:
 # Game Configuration
 window_center: Vector2 = Vector2(W/2-50, H/2)
 radar: Radar = Radar()
-
 gamehandler: GameHandler = GameHandler()
-gamehandler.add(Plane())
-
 flyRuler: FlyRuler = FlyRuler()
+score: Score = Score()
+mouse_position: Vector2 = Vector2(0, 0)
 
 last_plane = 0
 last_rule_change = 2500
+paused: bool = False
+paused_time: int = 0
+show_help: bool = False
+debug_mode: bool = "--debug" in sys.argv
 
-score: Score = Score()
+def reset_game():
+    global last_plane, last_rule_change, paused, paused_time, show_help
+    now = pg.time.get_ticks()
+    radar.selected_plane = None
+    radar.radar_tick = 0
+    gamehandler.gameobjects.clear()
+    flyRuler.rules.clear()
+    score.reset()
+    gamehandler.add(Plane())
+    last_plane = now + randint(5000, 15000)
+    last_rule_change = now + 2500
+    paused = False
+    paused_time = 0
+    show_help = False
+
+gamehandler.add(Plane())
 
 def draw_help_overlay():
     box = pg.Rect(45, 75, 410, 340)
@@ -566,7 +596,7 @@ def draw_help_overlay():
         ("SPACE: Launch interceptor missile at target", (220, 220, 220), 14),
         ("RMB: Detonate missile near cursor", (220, 220, 220), 14),
         ("ALT: Radio CIVIL violator to turn back (+30)", (220, 220, 220), 14),
-        ("ESC: Pause / Resume   |   M: Mute audio", (220, 220, 220), 14),
+        ("ESC: Pause   |   M: Mute   |   F5: Restart", (220, 220, 220), 14),
         ("", (220, 220, 220), 10),
         ("NO-FLY LIST FORMAT: COUNTRY.TYPE.ZONE", (0, 255, 120), 15),
         ("TYPE: CIVIL / ARMY / ALL", (200, 200, 200), 14),
@@ -582,109 +612,126 @@ def draw_help_overlay():
             renderText(text, color, Vector2(box.x + 16, y), size=size)
         y += 22 if size >= 14 else 10
 
-paused: bool = False
-paused_time: int = 0
-show_help: bool = False
+def draw_pause_overlay():
+    pause_box = pg.Rect((W - 100) / 2 - 120, H / 2 - 75, 240, 150)
+    pg.draw.rect(screen, (10, 20, 10), pause_box)
+    pg.draw.rect(screen, (0, 180, 0), pause_box, 2)
+    renderText("PAUSED", (255, 255, 255), Vector2(pause_box.x + 86, pause_box.y + 12), size=16)
+    renderText(f"Takedowns: {score.takedowns}", (0, 255, 120), Vector2(pause_box.x + 20, pause_box.y + 42), size=14)
+    renderText(f"Turned back (RTB): {score.turned_back}", (0, 220, 255), Vector2(pause_box.x + 20, pause_box.y + 62), size=14)
+    renderText(f"Cleared safe: {score.cleared_safe}", (200, 200, 200), Vector2(pause_box.x + 20, pause_box.y + 82), size=14)
+    renderText(f"Mistakes: {score.mistakes}", (255, 90, 90), Vector2(pause_box.x + 20, pause_box.y + 102), size=14)
+    renderText("[ESC] Resume   [F5] Restart", (180, 255, 180), Vector2(pause_box.x + 22, pause_box.y + 126), size=13)
 # Game Cycle
-play = True
-while play:
-    # Pause
-    while paused:
+def main():
+    global last_plane, last_rule_change, paused, paused_time, show_help, audio_muted, mouse_position
+    play = True
+    while play:
+        # Pause
+        while paused:
+            for event in pg.event.get():
+                if event.type == pg.QUIT:
+                    paused = False
+                    play = False
+                if event.type == pg.KEYDOWN:
+                    if (event.key == pg.K_ESCAPE):
+                        pause_duration = pg.time.get_ticks() - paused_time
+                        last_plane += pause_duration
+                        last_rule_change += pause_duration
+                        for obj in gamehandler.get():
+                            obj.on_unpause(pause_duration)
+                        paused = False
+                    elif (event.key == pg.K_m):
+                        audio_muted = not audio_muted
+                    elif (event.key == pg.K_F5):
+                        reset_game()
+
+            draw_pause_overlay()
+            clock.tick(FPS)
+            pg.display.flip()
+
+        if not play:
+            break
+    
+        screen.fill((0, 0, 0))
+        # Update
+        mouse_position = Vector2(pg.mouse.get_pos())
+
+        radar.update()
+        # Plane Spawn
+        if (last_plane <= pg.time.get_ticks()):
+            last_plane = pg.time.get_ticks() + randint(5000, 15000)
+            plane = Plane()
+            gamehandler.add(plane)
+            flyRuler.check_plane(plane)
+
+        # Rule Assign
+        if (last_rule_change <= pg.time.get_ticks()):
+            last_rule_change = pg.time.get_ticks() + randint(30000, 60000)
+            if (len(flyRuler.rules) < 10):
+                if (len(flyRuler.rules) > 5): flyRuler.rule_add_random() if random() <= 0.70 else flyRuler.rule_remove_random()
+                else: flyRuler.rule_add_random()
+            else:
+                flyRuler.rule_remove_random()
+            play_sound(sound_rule_changed)
+
+        gamehandler.update()
+
         for event in pg.event.get():
             if event.type == pg.QUIT:
-                paused = False
                 play = False
+            if event.type == pg.MOUSEBUTTONDOWN:
+                if (event.button == 1):
+                    radar.select_plane(event.pos)
+                if (event.button == 3):
+                    radar.destroy_rocket(event.pos)
             if event.type == pg.KEYDOWN:
+                if (not radar.selected_plane is None):
+                    if (event.key == pg.K_SPACE):
+                        radar.launch_rocket()
+                    if (event.key == pg.K_LALT or event.key == pg.K_RALT):
+                        radar.send_message()
                 if (event.key == pg.K_ESCAPE):
-                    pause_duration = pg.time.get_ticks() - paused_time
-                    last_plane += pause_duration
-                    last_rule_change += pause_duration
-                    for obj in gamehandler.get():
-                        obj.on_unpause(pause_duration)
-                    paused = False
-                elif (event.key == pg.K_m):
+                    paused = True
+                    paused_time = pg.time.get_ticks()
+                if (event.key == pg.K_m):
                     audio_muted = not audio_muted
-        
-        pause_box = pg.Rect((W - 100) / 2 - 70, H / 2 - 24, 140, 48)
-        pg.draw.rect(screen, (10, 20, 10), pause_box)
-        pg.draw.rect(screen, (0, 180, 0), pause_box, 2)
-        renderText("PAUSED", (255, 255, 255), Vector2(pause_box.x + 36, pause_box.y + 14))
+                if (event.key == pg.K_h):
+                    show_help = not show_help
+                if (event.key == pg.K_F5):
+                    reset_game()
+                if debug_mode or (event.mod & pg.KMOD_SHIFT):
+                    if (event.key == pg.K_r):
+                        flyRuler.rule_add_random()
+                    elif (event.key == pg.K_d):
+                        flyRuler.rule_remove_random()
+                    if (event.key == pg.K_s):
+                        plane = Plane()
+                        gamehandler.add(plane)
+                        flyRuler.check_plane(plane)
+
+        # Draw
+
+        pg.draw.line(screen, (0, 150, 0), (W-100, 0), (W-100, H), 4)
+        score_val = score.get()
+        score_str = f"S:{score_val:07d}" if score_val >= 0 else f"S:-{abs(score_val):06d}"
+        renderText(score_str, (255, 255, 255), Vector2(W - 94, 8), size=15)
+        pg.draw.line(screen, (0, 150, 0), (W-100, 32), (W, 32), 4)
+        pg.draw.line(screen, (0, 150, 0), (W-100, 112), (W, 112), 4)
+
+        radar.draw()
+        flyRuler.draw()
+        gamehandler.draw()
+        renderText("[LMB]Sel [SPC]Fire [ALT]Radio [H]Help [M]Mute", (0, 150, 0), Vector2(8, H - 18), size=12)
+        if audio_muted:
+            renderText("[MUTED]", (255, 90, 90), Vector2(8, 8), size=13)
+        if show_help:
+            draw_help_overlay()
+
         clock.tick(FPS)
         pg.display.flip()
-    
-    screen.fill((0, 0, 0))
-    # Update
-    mouse_position = Vector2(pg.mouse.get_pos())
 
-    radar.update()
-    # Plane Spawn
-    if (last_plane <= pg.time.get_ticks()):
-        last_plane = pg.time.get_ticks() + randint(5000, 15000)
-        plane = Plane()
-        gamehandler.add(plane)
-        flyRuler.check_plane(plane)
+    pg.quit()
 
-    # Rule Assign
-    if (last_rule_change <= pg.time.get_ticks()):
-        last_rule_change = pg.time.get_ticks() + randint(30000, 60000)
-        if (flyRuler.rules.__len__() < 10):
-            if (flyRuler.rules.__len__()>5): flyRuler.rule_add_random() if random() <= 0.70 else flyRuler.rule_remove_random()
-            else: flyRuler.rule_add_random()
-        else: 
-            flyRuler.rule_remove_random()
-        play_sound(sound_rule_changed)
-
-    gamehandler.update()
-
-    for event in pg.event.get():
-        if event.type == pg.QUIT:
-            play = False
-        if event.type == pg.MOUSEBUTTONDOWN:
-            if (event.button == 1):
-                radar.select_plane(event.pos)
-            if (event.button == 3):
-                radar.destroy_rocket(event.pos)
-        if event.type == pg.KEYDOWN:
-            if (not radar.selected_plane is None):
-                if (event.key == pg.K_SPACE):
-                    radar.launch_rocket()
-                if (event.key == pg.K_LALT or event.key == pg.K_RALT):
-                    radar.send_message()
-            if (event.key == pg.K_ESCAPE):
-                paused = True
-                paused_time = pg.time.get_ticks()
-            if (event.key == pg.K_m):
-                audio_muted = not audio_muted
-            if (event.key == pg.K_h):
-                show_help = not show_help
-            if (event.key == pg.K_r):
-                flyRuler.rule_add_random()
-            elif (event.key == pg.K_d):
-                flyRuler.rule_remove_random()
-            if (event.key == pg.K_s):
-                plane = Plane()
-                gamehandler.add(plane)
-                flyRuler.check_plane(plane)
-
-    # Draw
-
-    pg.draw.line(screen, (0, 150, 0), (W-100, 0), (W-100, H), 4)
-    score_val = score.get()
-    score_str = f"S:{score_val:07d}" if score_val >= 0 else f"S:-{abs(score_val):06d}"
-    renderText(score_str, (255, 255, 255), Vector2(W - 94, 8), size=15)
-    pg.draw.line(screen, (0, 150, 0), (W-100, 32), (W, 32), 4)
-    pg.draw.line(screen, (0, 150, 0), (W-100, 112), (W, 112), 4)
-
-    radar.draw()
-    flyRuler.draw()
-    gamehandler.draw()
-    renderText("[LMB]Sel [SPC]Fire [ALT]Radio [H]Help [M]Mute", (0, 150, 0), Vector2(8, H - 18), size=12)
-    if audio_muted:
-        renderText("[MUTED]", (255, 90, 90), Vector2(8, 8), size=13)
-    if show_help:
-        draw_help_overlay()
-    
-    clock.tick(FPS)
-    pg.display.flip()
-
-pg.quit()
+if __name__ == "__main__":
+    main()
