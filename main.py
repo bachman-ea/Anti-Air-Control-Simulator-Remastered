@@ -937,6 +937,83 @@ class FlyRuler:
     def __init__(self):
         self.rules: list[Rule] = list()
         self.draw_point: Vector2 = Vector2(W*0.85, 120)
+        self.scenario_type: str | None = None
+        self.scenario_country: str | None = None
+        self.scenario_stage: int = 0
+
+    def reset_scenarios(self):
+        self.scenario_type = None
+        self.scenario_country = None
+        self.scenario_stage = 0
+
+    def advance_scenario(self):
+        if len(self.rules) >= 9:
+            self.rule_remove_random()
+            return
+
+        if self.scenario_type is None:
+            roll = random()
+            if roll < 0.50:
+                self.scenario_type = "escalation"
+                self.scenario_country = choice(self.countryes)
+                self.scenario_stage = 1
+                if not self.rule_add(Rule(self.scenario_country, "ARMY", "ALL")):
+                    self.rule_add_random()
+            elif roll < 0.70:
+                self.scenario_type = "corridor"
+                self.scenario_country = choice(self.countryes)
+                self.scenario_stage = 1
+                if not self.rule_add(Rule(self.scenario_country, "ARMY", "CNR", action="ALLOW")):
+                    self.rule_add_random()
+            elif roll < 0.85:
+                self.scenario_type = "exercise"
+                self.scenario_country = None
+                self.scenario_stage = 1
+                if not self.rule_add(Rule("*", "CIVIL", "CNR")):
+                    self.rule_add_random()
+            else:
+                self.scenario_type = "speed_limit"
+                self.scenario_country = None
+                self.scenario_stage = 1
+                if not self.rule_add(Rule("*", "ALL", "CNR", min_speed=0.12)):
+                    self.rule_add_random()
+            return
+
+        if self.scenario_type == "escalation" and self.scenario_country is not None:
+            c = self.scenario_country
+            if self.scenario_stage == 1:
+                self.scenario_stage = 2
+                self.rule_add(Rule(c, "CIVIL", "CNR"))
+            elif self.scenario_stage == 2:
+                if random() < 0.70:
+                    self.scenario_stage = 3
+                    self.rule_add(Rule(c, "ALL", "ALL"))
+                else:
+                    self.rules = [r for r in self.rules if r.permanent or r.country != c]
+                    self.check_planes()
+                    self.reset_scenarios()
+            else:
+                self.rules = [r for r in self.rules if r.permanent or r.country != c]
+                self.check_planes()
+                self.reset_scenarios()
+            return
+
+        if self.scenario_type == "corridor" and self.scenario_country is not None:
+            c = self.scenario_country
+            self.rules = [r for r in self.rules if not (r.action == "ALLOW" and r.country == c)]
+            self.check_planes()
+            self.reset_scenarios()
+        elif self.scenario_type == "exercise":
+            self.rules = [r for r in self.rules if not (not r.permanent and r.country == "*" and r.purpose == "CIVIL" and r.zone == "CNR")]
+            self.check_planes()
+            self.reset_scenarios()
+        elif self.scenario_type == "speed_limit":
+            self.rules = [r for r in self.rules if r.min_speed is None]
+            self.check_planes()
+            self.reset_scenarios()
+        else:
+            self.reset_scenarios()
+            self.rule_add_random()
 
     @staticmethod
     def countryes_get() -> list[str]:
@@ -1175,6 +1252,7 @@ def reset_game(include_baseline: bool = False):
     radar.last_radio_tick = now - Radar.RADIO_COOLDOWN_MS
     gamehandler.gameobjects.clear()
     flyRuler.rules.clear()
+    flyRuler.reset_scenarios()
     if include_baseline:
         flyRuler.init_baseline_rules()
     score.reset()
@@ -1276,11 +1354,7 @@ def main():
         # Rule Assign
         if (last_rule_change <= pg.time.get_ticks()):
             last_rule_change = pg.time.get_ticks() + randint(30000, 60000)
-            if (len(flyRuler.rules) < 10):
-                if (len(flyRuler.rules) > 5): flyRuler.rule_add_random() if random() <= 0.70 else flyRuler.rule_remove_random()
-                else: flyRuler.rule_add_random()
-            else:
-                flyRuler.rule_remove_random()
+            flyRuler.advance_scenario()
             play_sound(sound_rule_changed)
 
         gamehandler.update()
