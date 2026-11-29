@@ -461,6 +461,10 @@ class Rocket(GameObject):
         elif not hasattr(self, "direction"):
             self.direction = Vector2(0, -1)
 
+    def spoof_to_chaff(self, chaff: "ChaffCloud"):
+        self.target = chaff
+        self.calculateDirection()
+
     def on_unpause(self, pause_duration: int):
         self.launch_tick += pause_duration
         self.time_since_smoke += pause_duration
@@ -501,6 +505,52 @@ class Smoke(GameObject):
 
     def draw(self):
         pg.draw.circle(screen, self.color, self.position, self.radius)
+
+    def on_unpause(self, pause_duration: int):
+        self.spawntick += pause_duration
+
+class ChaffCloud(GameObject):
+    def __init__(self, position: Vector2, drift_dir: Vector2 | None = None, lifetime: int = 4200):
+        super().__init__(position, 2)
+        self.direction: Vector2 = safe_normalize(drift_dir) if drift_dir is not None else Vector2(0, 0)
+        self.speed: float = 0.03 if self.direction.length_squared() > 0 else 0.0
+        self.lifetime: int = lifetime
+        self.spawntick: int = pg.time.get_ticks()
+        self.particles: list[dict] = []
+        for _ in range(18):
+            angle = random() * 2.0 * math.pi
+            vel = Vector2(math.cos(angle), math.sin(angle)) * (0.04 + random() * 0.14)
+            self.particles.append({
+                "pos": self.position.copy(),
+                "vel": vel,
+                "angle": random() * 180.0,
+                "len": 2.0 + random() * 3.5,
+                "radius": 1.2 + random() * 2.2,
+                "phase": random() * 10.0,
+                "tone": choice(((210, 235, 255), (255, 255, 255), (140, 215, 235))),
+            })
+
+    def update(self):
+        age = pg.time.get_ticks() - self.spawntick
+        if age >= self.lifetime:
+            gamehandler.remove(self)
+            return
+        self.position += self.direction * self.speed
+        for p in self.particles:
+            p["pos"] += p["vel"] + Vector2(random() - 0.5, random() - 0.5) * 0.12
+            p["vel"] *= 0.985
+
+    def draw(self):
+        now = pg.time.get_ticks()
+        age_ratio = max(0.0, 1.0 - (now - self.spawntick) / self.lifetime)
+        for p in self.particles:
+            shimmer = 0.55 + 0.45 * math.sin(now * 0.025 + p["phase"])
+            scale = age_ratio * shimmer
+            color = tuple(max(30, int(c * scale)) for c in p["tone"])
+            smoke_color = tuple(max(20, int(110 * age_ratio)) for _ in range(3))
+            pg.draw.circle(screen, smoke_color, p["pos"], max(1.0, p["radius"] * age_ratio))
+            offset = Vector2(p["len"] * 0.5, 0).rotate(p["angle"])
+            pg.draw.line(screen, color, p["pos"] - offset, p["pos"] + offset, 1)
 
     def on_unpause(self, pause_duration: int):
         self.spawntick += pause_duration
