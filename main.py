@@ -379,11 +379,11 @@ class Plane(GameObject):
 
 class Rocket(GameObject):
     IGNITION_MS: int = 2000
-    COAST_MS: int = 4000
-    BURNOUT_MS: int = 8000
+    COAST_MS: int = 6500
+    BURNOUT_MS: int = 10500
     CRUISE_SPEED: float = 0.5
     COAST_SPEED: float = 0.175
-    LEAD_ESTIMATE_SPEED: float = 0.35
+    LEAD_ESTIMATE_SPEED: float = 0.42
 
     def __init__(self, target: Plane):
         super().__init__(window_center, 4)

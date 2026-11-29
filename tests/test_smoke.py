@@ -105,6 +105,13 @@ class SmokeTests(unittest.TestCase):
         game.radar.send_message()
         self.assertFalse(p2.get_back)
 
+    def test_turn_towards_respects_max_angle(self):
+        cur = Vector2(1, 0)
+        tgt = Vector2(0, 1)
+        stepped = game.turn_towards(cur, tgt, 10.0)
+        self.assertAlmostEqual(cur.angle_to(stepped), 10.0, places=4)
+        self.assertAlmostEqual(stepped.length(), 1.0, places=5)
+
     def test_predictive_lead_interception(self):
         shooter = Vector2(250, 250)
         target_pos = Vector2(100, 100)
@@ -120,11 +127,12 @@ class SmokeTests(unittest.TestCase):
         t_target = (intercept.x - target_pos.x) / target_vel.x
         self.assertAlmostEqual(t_missile, t_target, places=3)
 
-        # Classic rocket acceleration & decay profile
+        # Classic rocket acceleration & decay profile with extended cruise phase
         self.assertEqual(game.Rocket.IGNITION_MS, 2000)
+        self.assertEqual(game.Rocket.COAST_MS, 6500)
         self.assertEqual(game.Rocket.CRUISE_SPEED, 0.5)
         self.assertEqual(game.Rocket.COAST_SPEED, 0.175)
-        self.assertEqual(game.Rocket.BURNOUT_MS, 8000)
+        self.assertEqual(game.Rocket.BURNOUT_MS, 10500)
 
     def test_cnr_reroute_bypasses_center_to_original_destination(self):
         plane = game.Plane()
