@@ -69,6 +69,36 @@ def safe_normalize(vec: Vector2) -> Vector2:
         return Vector2(0, 0)
     return vec.normalize()
 
+def compute_intercept_point(
+    shooter_pos: Vector2,
+    projectile_speed: float,
+    target_pos: Vector2,
+    target_vel: Vector2,
+    delay_frames: float = 0.0,
+) -> Vector2:
+    delayed_pos = target_pos + target_vel * max(0.0, delay_frames)
+    if projectile_speed <= 0:
+        return delayed_pos
+    rel = delayed_pos - shooter_pos
+    a = target_vel.length_squared() - projectile_speed * projectile_speed
+    b = 2.0 * rel.dot(target_vel)
+    c = rel.length_squared()
+    t = 0.0
+    if abs(a) < 1e-6:
+        if b < -1e-6:
+            t = -c / b
+    else:
+        disc = b * b - 4.0 * a * c
+        if disc >= 0:
+            sqrt_d = math.sqrt(disc)
+            t1 = (-b - sqrt_d) / (2.0 * a)
+            t2 = (-b + sqrt_d) / (2.0 * a)
+            positives = [root for root in (t1, t2) if root > 0]
+            if positives:
+                t = min(positives)
+    t = min(max(t, 0.0), 600.0)
+    return delayed_pos + target_vel * t
+
 def get_intersection_points(center, radius, point, direction):
     px, py = point
     cx, cy = center
@@ -304,16 +334,23 @@ class Plane(GameObject):
         gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
 
 class Rocket(GameObject):
+    IGNITION_MS: int = 400
+    COAST_MS: int = 4000
+    BURNOUT_MS: int = 7500
+    CRUISE_SPEED: float = 1.05
+    COAST_SPEED: float = 0.65
+
     def __init__(self, target: Plane):
         super().__init__(window_center, 4)
         self.target: Plane = target
         self.direction: Vector2
+        self.intercept_point: Vector2 = target.position.copy()
         self.target_speed: float = 0
         self.speed: float = 0
         self.launch_tick: float = pg.time.get_ticks()
         self.time_since_smoke: float = pg.time.get_ticks()
-        self.calculateDirection()
         self.stage = 0
+        self.calculateDirection()
 
     def update(self):
         if self.target is not None and self.target not in gamehandler.get():
@@ -323,26 +360,29 @@ class Rocket(GameObject):
             return
         else:
             self.calculateDirection()
-            self.speed = pg.math.lerp(self.speed, self.target_speed, 0.04 if self.stage == 1 else 0.0035)
+            self.speed = pg.math.lerp(self.speed, self.target_speed, 0.12 if self.stage == 1 else 0.01)
             self.position += self.direction*self.speed
 
         if (self.time_since_smoke + 50 <= pg.time.get_ticks() and not self.stage == 3):
             self.time_since_smoke = pg.time.get_ticks()
             gamehandler.add(Smoke(self.position - self.direction*5, random()*(3 if self.stage <= 2 else 1), randint(2000,5000)))
             
-        if (self.launch_tick + 1000*2 <= pg.time.get_ticks() and self.stage == 0):
+        if (self.launch_tick + Rocket.IGNITION_MS <= pg.time.get_ticks() and self.stage == 0):
             self.stage = 1
-            self.target_speed = 1/2
-        elif (self.launch_tick + 2000*2 <= pg.time.get_ticks() and self.stage == 1):
+            self.target_speed = Rocket.CRUISE_SPEED
+        elif (self.launch_tick + Rocket.COAST_MS <= pg.time.get_ticks() and self.stage == 1):
             self.stage = 2
-            self.target_speed = 0.35/2
-        elif (self.launch_tick + 4000*2 <= pg.time.get_ticks() and self.stage == 2):
+            self.target_speed = Rocket.COAST_SPEED
+        elif (self.launch_tick + Rocket.BURNOUT_MS <= pg.time.get_ticks() and self.stage == 2):
             self.stage = 3
             self.target_speed = 0
 
-
     def draw(self):
         pg.draw.line(screen, (160, 160, 160), self.position - self.direction*5, self.position + self.direction*5, 2)
+        if self.target is not None:
+            ix, iy = int(self.intercept_point.x), int(self.intercept_point.y)
+            pg.draw.line(screen, (180, 140, 0), (ix - 3, iy), (ix + 3, iy), 1)
+            pg.draw.line(screen, (180, 140, 0), (ix, iy - 3), (ix, iy + 3), 1)
 
     def explode(self):
         gamehandler.add(Explosion(self.position))
@@ -351,7 +391,16 @@ class Rocket(GameObject):
     def calculateDirection(self):
         if self.target is None:
             return
-        direction = safe_normalize(self.target.position - self.position)
+        delay_frames = 0.0
+        if self.stage == 0:
+            remaining_ms = max(0.0, self.launch_tick + Rocket.IGNITION_MS - pg.time.get_ticks())
+            delay_frames = remaining_ms / (1000.0 / FPS)
+        eff_speed = self.speed if self.stage >= 1 and self.speed > 0.35 else Rocket.CRUISE_SPEED
+        target_vel = self.target.direction * self.target.speed
+        self.intercept_point = compute_intercept_point(
+            self.position, eff_speed, self.target.position, target_vel, delay_frames
+        )
+        direction = safe_normalize(self.intercept_point - self.position)
         if direction.length_squared() > 0:
             self.direction = direction
         elif not hasattr(self, "direction"):
