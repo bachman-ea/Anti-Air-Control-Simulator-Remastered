@@ -40,7 +40,7 @@ python -m unittest discover -s tests -v
    - `CIVIL` violators inside an active zone may accept an **RTB** (return-to-base) order (`+30` pts on exit).
 4. **Predictive Interception & ARMY Countermeasures:**
    - Press `Space` to launch a missile that computes a straight-line lead intercept point against the target's velocity vector.
-   - `ARMY` aircraft have a **1-charge countermeasure** (`40%` activation chance when a missile ignites): they may deploy shimmering **chaff** (`CHAFF`) to spoof missile guidance while breaking away, or turn **head-on** to shoot down the missile with a **counter-missile** (`COUNTER!`) or **autocannon burst** (`SHOT DOWN` / `MISSED`).
+   - `ARMY` aircraft have a **1-charge countermeasure** (`40%` activation chance when a missile ignites): they may deploy shimmering **chaff** to spoof missile guidance while breaking away, or turn **head-on** to shoot down the missile with a **counter-missile** or animated **autocannon tracer burst** (observe the outcome directly on radar).
    - Press `RMB` near a missile to detonate it manually (useful for timing blasts before countermeasures trigger or near evading targets).
 
 ### Scoring
