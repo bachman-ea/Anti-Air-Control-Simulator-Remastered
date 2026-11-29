@@ -199,13 +199,16 @@ class GameHandler:
 
 class Plane(GameObject):
     def __init__(self):
-        self.start_side: int = randint(0, 1) * H
-        self.return_point: Vector2 = Vector2(randint(40, W - 140), self.start_side)
-        super().__init__(Vector2((W - 100) * random(), self.start_side), 3)
-        self.destination: Vector2 = Vector2((W - 100) * random(), H if self.position.y == 0 else 0)
+        spawn_angle = random() * 2.0 * math.pi
+        start_pos = window_center + Vector2(math.cos(spawn_angle), math.sin(spawn_angle)) * (MAP_RADIUS - 2)
+        return_angle = spawn_angle + (random() - 0.5) * 0.7
+        self.return_point: Vector2 = window_center + Vector2(math.cos(return_angle), math.sin(return_angle)) * (MAP_RADIUS + 10)
+        super().__init__(start_pos, 3)
+        dest_angle = spawn_angle + math.pi + (random() - 0.5) * (math.pi * 0.85)
+        self.destination: Vector2 = window_center + Vector2(math.cos(dest_angle), math.sin(dest_angle)) * MAP_RADIUS
         self.direction = safe_normalize(self.destination - self.position)
         if self.direction.length_squared() == 0:
-            self.direction = Vector2(0, 1 if self.start_side == 0 else -1)
+            self.direction = safe_normalize(window_center - self.position)
         self.speed = random()/6
         self.selected = False
         self.default_color = (0, 255, 0)
@@ -265,14 +268,16 @@ class Plane(GameObject):
             mid_ang = a_p + sign * abs(da) * 0.5
             waypoints.append(window_center + Vector2(math.cos(mid_ang), math.sin(mid_ang)) * r_safe)
 
-        exit_offset = Vector2(0, -6 if self.destination.y == 0 else 6)
-        waypoints.append(self.destination + exit_offset)
+        radial_out = safe_normalize(self.destination - window_center)
+        if radial_out.length_squared() == 0:
+            radial_out = Vector2(0, 1)
+        waypoints.append(window_center + radial_out * (MAP_RADIUS + 10))
         self.reroute_waypoints = waypoints
         self.rerouted = True
 
     def update(self):
         self.position += self.direction*self.speed
-        if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W - 100):
+        if (self.position - window_center).length() > MAP_RADIUS:
             if (self.get_back or (self.rerouted and not self.allow_takedown)):
                 score.add(30)
                 score.turned_back += 1
