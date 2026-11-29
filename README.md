@@ -28,7 +28,7 @@ python -m unittest discover -s tests -v
 
 ## How to Play
 
-1. **Radar Sweep:** Aircraft appear on the radar only after the rotating sweep line detects them.
+1. **Radar Sweep & 360° Airspace:** Aircraft enter from any angle around the circular map perimeter (`MAP_RADIUS = 265`) and become visible once detected inside the `245 px` radar sweep.
 2. **NO-FLY LIST (right panel):** Rules follow the format `COUNTRY.TYPE.ZONE`:
    - `COUNTRY`: `DE`, `IT`, `PT`, `SI`, `FR`, `CZ`, `RF`, `UK`, `BY`, `TY`, `AZ`, `KZ`
    - `TYPE`: `CIVIL`, `ARMY`, or `ALL`
@@ -36,11 +36,12 @@ python -m unittest discover -s tests -v
 3. **Identification & Radio (`Alt`, 3s cooldown):**
    - Violators are **not** highlighted with a red circle automatically — you must check the **NO-FLY LIST** and hail targets via radio (`Alt`).
    - If a plane matches an active rule and refuses to cooperate (or is `ARMY`), radar marks it with a **red circle** (`HOSTILE` / `REFUSED`).
-   - If a plane matches a **`CNR`** rule while still **outside** the central ring on an intersecting path, hailing it attempts a course warning: if accepted, it reroutes around the center (`REROUTED`, `+30` pts on safe exit); if refused (`REFUSED`), it becomes an authorized red-ring target immediately.
+   - If a plane matches a **`CNR`** rule while still **outside** the central ring on an intersecting path, hailing it attempts a course warning: if accepted, it reroutes smoothly around the center back toward its border destination (`REROUTED`, `+30` pts on safe exit); if refused (`REFUSED`), it becomes an authorized red-ring target immediately.
    - `CIVIL` violators inside an active zone may accept an **RTB** (return-to-base) order (`+30` pts on exit).
-4. **Predictive Interception:**
+4. **Predictive Interception & ARMY Countermeasures:**
    - Press `Space` to launch a missile that computes a straight-line lead intercept point against the target's velocity vector.
-   - Press `RMB` near a missile to detonate it manually.
+   - `ARMY` aircraft have a **1-charge countermeasure** (`40%` activation chance when a missile ignites): they may deploy shimmering **chaff** (`CHAFF`) to spoof missile guidance while breaking away, or turn **head-on** to shoot down the missile with a **counter-missile** (`COUNTER!`) or **autocannon burst** (`SHOT DOWN` / `MISSED`).
+   - Press `RMB` near a missile to detonate it manually (useful for timing blasts before countermeasures trigger or near evading targets).
 
 ### Scoring
 
