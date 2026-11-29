@@ -334,11 +334,12 @@ class Plane(GameObject):
         gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
 
 class Rocket(GameObject):
-    IGNITION_MS: int = 400
+    IGNITION_MS: int = 2000
     COAST_MS: int = 4000
-    BURNOUT_MS: int = 7500
-    CRUISE_SPEED: float = 1.05
-    COAST_SPEED: float = 0.65
+    BURNOUT_MS: int = 8000
+    CRUISE_SPEED: float = 0.5
+    COAST_SPEED: float = 0.175
+    LEAD_ESTIMATE_SPEED: float = 0.35
 
     def __init__(self, target: Plane):
         super().__init__(window_center, 4)
@@ -360,7 +361,7 @@ class Rocket(GameObject):
             return
         else:
             self.calculateDirection()
-            self.speed = pg.math.lerp(self.speed, self.target_speed, 0.12 if self.stage == 1 else 0.01)
+            self.speed = pg.math.lerp(self.speed, self.target_speed, 0.04 if self.stage == 1 else 0.0035)
             self.position += self.direction*self.speed
 
         if (self.time_since_smoke + 50 <= pg.time.get_ticks() and not self.stage == 3):
@@ -395,7 +396,7 @@ class Rocket(GameObject):
         if self.stage == 0:
             remaining_ms = max(0.0, self.launch_tick + Rocket.IGNITION_MS - pg.time.get_ticks())
             delay_frames = remaining_ms / (1000.0 / FPS)
-        eff_speed = self.speed if self.stage >= 1 and self.speed > 0.35 else Rocket.CRUISE_SPEED
+        eff_speed = max(self.speed, 0.25) if self.stage >= 1 else Rocket.LEAD_ESTIMATE_SPEED
         target_vel = self.target.direction * self.target.speed
         self.intercept_point = compute_intercept_point(
             self.position, eff_speed, self.target.position, target_vel, delay_frames
