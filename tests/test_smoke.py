@@ -256,6 +256,36 @@ class SmokeTests(unittest.TestCase):
         self.assertNotIn(rocket, game.gamehandler.get())
         self.assertIn(plane, game.gamehandler.get())
 
+    def test_animated_tracer_burst_hit_and_miss(self):
+        plane = game.Plane()
+        plane.purpose = "ARMY"
+        plane.position = game.window_center + Vector2(120, 0)
+        game.gamehandler.add(plane)
+
+        rocket_hit = game.Rocket(plane)
+        rocket_hit.position = game.window_center + Vector2(60, 0)
+        game.gamehandler.add(rocket_hit)
+
+        burst_hit = game.TracerBurst(plane.position, rocket_hit, will_hit=True, shooter=plane)
+        game.gamehandler.add(burst_hit)
+        for step in range(40):
+            burst_hit.last_fire_tick -= 50
+            burst_hit.update()
+            if rocket_hit not in game.gamehandler.get():
+                break
+        self.assertNotIn(rocket_hit, game.gamehandler.get())
+
+        rocket_miss = game.Rocket(plane)
+        rocket_miss.position = game.window_center + Vector2(60, 0)
+        game.gamehandler.add(rocket_miss)
+        burst_miss = game.TracerBurst(plane.position, rocket_miss, will_hit=False, shooter=plane)
+        game.gamehandler.add(burst_miss)
+        for _ in range(50):
+            burst_miss.last_fire_tick -= 50
+            burst_miss.update()
+        self.assertIn(rocket_miss, game.gamehandler.get())
+        self.assertNotIn(burst_miss, game.gamehandler.get())
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
