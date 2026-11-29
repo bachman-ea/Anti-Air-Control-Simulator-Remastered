@@ -186,7 +186,8 @@ class Plane(GameObject):
         self.start_side: int = randint(0, 1) * H
         self.return_point: Vector2 = Vector2(randint(40, W - 140), self.start_side)
         super().__init__(Vector2((W - 100) * random(), self.start_side), 3)
-        self.direction = safe_normalize(Vector2((W - 100) * random(), H if self.position.y == 0 else 0) - self.position)
+        self.destination: Vector2 = Vector2((W - 100) * random(), H if self.position.y == 0 else 0)
+        self.direction = safe_normalize(self.destination - self.position)
         if self.direction.length_squared() == 0:
             self.direction = Vector2(0, 1 if self.start_side == 0 else -1)
         self.speed = random()/6
@@ -202,7 +203,7 @@ class Plane(GameObject):
 
         self.get_back: bool = False
         self.rerouted: bool = False
-        self.reroute_dir: Vector2 = Vector2(0, 0)
+        self.reroute_waypoints: list[Vector2] = []
         self.refused_detour: bool = False
         self.allow_back: bool = True if random() <= (0.65 if self.purpose == "CIVIL" else 0.40) else False
         self.radio_attempted: bool = False
@@ -218,13 +219,39 @@ class Plane(GameObject):
         return (closest - window_center).length() <= H / 4
 
     def start_reroute(self):
-        radial = safe_normalize(self.position - window_center)
-        if radial.length_squared() == 0:
-            radial = Vector2(0, -1)
-        t1 = radial.rotate(90)
-        t2 = radial.rotate(-90)
-        tangent = t1 if t1.dot(self.direction) >= t2.dot(self.direction) else t2
-        self.reroute_dir = safe_normalize(tangent + radial * 0.45)
+        r_safe = H / 4 + 25
+        p_vec = self.position - window_center
+        d_vec = self.destination - window_center
+        a_p = math.atan2(p_vec.y, p_vec.x)
+        a_d = math.atan2(d_vec.y, d_vec.x)
+        da = (a_d - a_p + math.pi) % (2 * math.pi) - math.pi
+        if abs(abs(da) - math.pi) < 0.05:
+            sign = 1 if self.position.x >= window_center.x else -1
+        else:
+            sign = 1 if da >= 0 else -1
+
+        alpha_p = math.acos(min(1.0, r_safe / max(1.0, p_vec.length())))
+        alpha_d = math.acos(min(1.0, r_safe / max(1.0, d_vec.length())))
+        start_ang = a_p + sign * alpha_p
+        end_ang = a_d - sign * alpha_d
+        if sign > 0:
+            arc_span = (end_ang - start_ang) % (2 * math.pi)
+        else:
+            arc_span = -((start_ang - end_ang) % (2 * math.pi))
+
+        waypoints: list[Vector2] = []
+        if abs(arc_span) <= math.pi:
+            steps = max(2, int(math.ceil(abs(arc_span) / 0.4)))
+            for k in range(steps + 1):
+                ang = start_ang + arc_span * (k / steps)
+                waypoints.append(window_center + Vector2(math.cos(ang), math.sin(ang)) * r_safe)
+        else:
+            mid_ang = a_p + sign * abs(da) * 0.5
+            waypoints.append(window_center + Vector2(math.cos(mid_ang), math.sin(mid_ang)) * r_safe)
+
+        exit_offset = Vector2(0, -6 if self.destination.y == 0 else 6)
+        waypoints.append(self.destination + exit_offset)
+        self.reroute_waypoints = waypoints
         self.rerouted = True
 
     def update(self):
@@ -260,13 +287,19 @@ class Plane(GameObject):
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
                 self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.015), pg.math.lerp(self.direction.y, target.y, 0.015)))
-        elif (self.rerouted and self.reroute_dir.length_squared() > 0):
-            self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, self.reroute_dir.x, 0.08), pg.math.lerp(self.direction.y, self.reroute_dir.y, 0.08)))
+        elif (self.rerouted and self.reroute_waypoints):
+            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(5.0, self.speed * 4):
+                self.reroute_waypoints.pop(0)
+            target = safe_normalize(self.reroute_waypoints[0] - self.position)
+            if target.length_squared() > 0:
+                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.25), pg.math.lerp(self.direction.y, target.y, 0.25)))
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
         if self.get_back:
             pg.draw.line(screen, (0, 120, 0), self.position, self.return_point)
+        elif self.rerouted and self.reroute_waypoints:
+            pg.draw.lines(screen, (0, 140, 180), False, [self.position] + self.reroute_waypoints)
         if self.selected:
             out1, out2 = get_intersection_points(window_center, (W-100)/2, self.position, self.direction)
             in1, in2 = get_intersection_points(window_center, (W-100)/4, self.position, self.direction)
