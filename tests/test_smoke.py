@@ -120,6 +120,54 @@ class SmokeTests(unittest.TestCase):
         t_target = (intercept.x - target_pos.x) / target_vel.x
         self.assertAlmostEqual(t_missile, t_target, places=3)
 
+        # Classic rocket acceleration & decay profile
+        self.assertEqual(game.Rocket.IGNITION_MS, 2000)
+        self.assertEqual(game.Rocket.CRUISE_SPEED, 0.5)
+        self.assertEqual(game.Rocket.COAST_SPEED, 0.175)
+        self.assertEqual(game.Rocket.BURNOUT_MS, 8000)
+
+    def test_cnr_reroute_bypasses_center_to_original_destination(self):
+        plane = game.Plane()
+        plane.position = Vector2(250, 20)
+        plane.destination = Vector2(250, game.H)
+        plane.direction = Vector2(0, 1)
+        plane.speed = 0.15
+        plane.start_reroute()
+        game.gamehandler.add(plane)
+
+        min_dist = 999.0
+        steps = 0
+        while plane in game.gamehandler.get() and steps < 10000:
+            min_dist = min(min_dist, (plane.position - game.window_center).length())
+            plane.update()
+            steps += 1
+
+        self.assertNotIn(plane, game.gamehandler.get())
+        self.assertGreater(min_dist, game.H / 4)
+        self.assertAlmostEqual(plane.position.x, plane.destination.x, delta=15)
+        self.assertGreaterEqual(plane.position.y, game.H)
+
+    def test_overlapping_rules_replace_existing(self):
+        r1 = game.Rule("KZ", "CIVIL", "CNR")
+        r2 = game.Rule("KZ", "ARMY", "CNR")
+        r3 = game.Rule("KZ", "CIVIL", "ALL")
+        r4 = game.Rule("KZ", "ALL", "ALL")
+
+        self.assertTrue(game.flyRuler.rule_add(r1))
+        self.assertTrue(game.flyRuler.rule_add(r2))
+        self.assertEqual(len(game.flyRuler.rules), 2)
+
+        # Adding KZ.CIVIL.ALL replaces KZ.CIVIL.CNR while keeping KZ.ARMY.CNR
+        self.assertTrue(game.flyRuler.rule_add(r3))
+        self.assertEqual(game.flyRuler.rules, [r2, r3])
+
+        # Adding KZ.ALL.ALL replaces both overlapping KZ rules
+        self.assertTrue(game.flyRuler.rule_add(r4))
+        self.assertEqual(game.flyRuler.rules, [r4])
+
+        # Exact duplicate is ignored
+        self.assertFalse(game.flyRuler.rule_add(game.Rule("KZ", "ALL", "ALL")))
+
     def test_rocket_handles_removed_target(self):
         target = game.Plane()
         target.position = game.window_center + Vector2(80, 0)
