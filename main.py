@@ -154,7 +154,7 @@ class GameHandler:
 class Plane(GameObject):
     def __init__(self):
         self.start_side: int = randint(0, 1) * H
-        self.return_point: Vector2 = Vector2(randint(0, W - 100), self.start_side)
+        self.return_point: Vector2 = Vector2(randint(40, W - 140), self.start_side)
         super().__init__(Vector2((W - 100) * random(), self.start_side), 3)
         self.direction = safe_normalize(Vector2((W - 100) * random(), H if self.position.y == 0 else 0) - self.position)
         if self.direction.length_squared() == 0:
@@ -171,14 +171,21 @@ class Plane(GameObject):
 
         self.get_back: bool = False
         self.allow_back: bool = True if random() <= 0.65 else False
+        self.radio_attempted: bool = False
 
     def update(self):
         self.position += self.direction*self.speed
         if (self.position.y < 0 or self.position.y > H or self.position.x < 0 or self.position.x > W - 100):
             if (self.get_back):
                 score.add(30)
+                spawn_score_popup(self.position, 30)
             else:
-                score.add(10) if not self.allow_takedown else score.sub(25)
+                if not self.allow_takedown:
+                    score.add(10)
+                    spawn_score_popup(self.position, 10)
+                else:
+                    score.sub(25)
+                    spawn_score_popup(self.position, -25)
             gamehandler.remove(self)
             return
         if (not self.spotted):
@@ -195,7 +202,7 @@ class Plane(GameObject):
         if (self.get_back): 
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
-                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.001), pg.math.lerp(self.direction.y, target.y, 0.001)))
+                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.015), pg.math.lerp(self.direction.y, target.y, 0.015)))
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
@@ -219,12 +226,34 @@ class Plane(GameObject):
     
     def takedown(self):
         if (self.position-window_center).length() <= 250 and self.spotted:
-            if self.allow_takedown: score.add(10 if self.purpose == "CIVIL" else 25)
-            else: score.sub(25 if self.purpose == "CIVIL" else 60)
+            if self.allow_takedown:
+                delta = 10 if self.purpose == "CIVIL" else 25
+                score.add(delta)
+            else:
+                delta = -(25 if self.purpose == "CIVIL" else 60)
+                score.sub(abs(delta))
+            spawn_score_popup(self.position, delta)
         gamehandler.remove(self)
 
     def on_message(self):
-        if (self.purpose == "CIVIL" and self.allow_back and self.allow_takedown and not self.get_back): self.get_back = True
+        if self.get_back:
+            return
+        if self.purpose != "CIVIL":
+            gamehandler.add(FloatingText("NO REPLY", (255, 180, 0), self.position))
+            return
+        if not self.allow_takedown:
+            gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
+            return
+        if self.radio_attempted:
+            gamehandler.add(FloatingText("REFUSED", (255, 90, 90), self.position))
+            return
+        self.radio_attempted = True
+        if self.allow_back:
+            self.get_back = True
+            play_sound(sound_selection)
+            gamehandler.add(FloatingText("RTB", (0, 220, 255), self.position))
+        else:
+            gamehandler.add(FloatingText("REFUSED", (255, 90, 90), self.position))
 
 class Rocket(GameObject):
     def __init__(self, target: Plane):
@@ -336,6 +365,35 @@ class Detection(GameObject):
 
     def draw(self):
         pg.draw.circle(screen, self.color, self.position, self.radius)
+
+class FloatingText(GameObject):
+    def __init__(self, text: str, color: tuple[int, int, int], position: Vector2, lifetime: int = 1200):
+        clamped = Vector2(
+            max(12, min(position.x, W - 150)),
+            max(14, min(position.y, H - 24)),
+        )
+        super().__init__(clamped, 6)
+        self.text = text
+        self.color = color
+        self.lifetime = lifetime
+        self.spawntick = pg.time.get_ticks()
+
+    def update(self):
+        if self.spawntick + self.lifetime <= pg.time.get_ticks():
+            gamehandler.remove(self)
+        else:
+            self.position.y -= 0.25
+
+    def draw(self):
+        renderText(self.text, self.color, self.position, size=13)
+
+    def on_unpause(self, pause_duration: int):
+        self.spawntick += pause_duration
+
+def spawn_score_popup(position: Vector2, delta: int):
+    color = (0, 255, 120) if delta > 0 else (255, 90, 90)
+    sign = "+" if delta > 0 else ""
+    gamehandler.add(FloatingText(f"{sign}{delta}", color, position))
 
 class Rule:
     def __init__(self, country: str, purpose: str, zone: str):
@@ -498,8 +556,35 @@ last_rule_change = 2500
 
 score: Score = Score()
 
+def draw_help_overlay():
+    box = pg.Rect(45, 75, 410, 340)
+    pg.draw.rect(screen, (10, 20, 10), box)
+    pg.draw.rect(screen, (0, 180, 0), box, 2)
+    lines = [
+        ("CONTROLS & RULES (H to close)", (0, 255, 120), 16),
+        ("LMB: Select spotted plane on radar", (220, 220, 220), 14),
+        ("SPACE: Launch interceptor missile at target", (220, 220, 220), 14),
+        ("RMB: Detonate missile near cursor", (220, 220, 220), 14),
+        ("ALT: Radio CIVIL violator to turn back (+30)", (220, 220, 220), 14),
+        ("ESC: Pause / Resume   |   M: Mute audio", (220, 220, 220), 14),
+        ("", (220, 220, 220), 10),
+        ("NO-FLY LIST FORMAT: COUNTRY.TYPE.ZONE", (0, 255, 120), 15),
+        ("TYPE: CIVIL / ARMY / ALL", (200, 200, 200), 14),
+        ("ZONE: ALL (whole radar) / CNR (inner ring)", (200, 200, 200), 14),
+        ("", (220, 220, 220), 10),
+        ("Red ring = authorized takedown target", (255, 120, 120), 14),
+        ("Wrong shootdown: -25 CIVIL / -60 ARMY", (255, 120, 120), 14),
+        ("Missed violator: -25   |   Legal exit: +10", (200, 200, 200), 14),
+    ]
+    y = box.y + 14
+    for text, color, size in lines:
+        if text:
+            renderText(text, color, Vector2(box.x + 16, y), size=size)
+        y += 22 if size >= 14 else 10
+
 paused: bool = False
 paused_time: int = 0
+show_help: bool = False
 # Game Cycle
 play = True
 while play:
@@ -517,8 +602,13 @@ while play:
                     for obj in gamehandler.get():
                         obj.on_unpause(pause_duration)
                     paused = False
+                elif (event.key == pg.K_m):
+                    audio_muted = not audio_muted
         
-        renderText("PAUSED", (255, 255, 255), Vector2((W - 100) / 2 - 32, H / 2 - 10))
+        pause_box = pg.Rect((W - 100) / 2 - 70, H / 2 - 24, 140, 48)
+        pg.draw.rect(screen, (10, 20, 10), pause_box)
+        pg.draw.rect(screen, (0, 180, 0), pause_box, 2)
+        renderText("PAUSED", (255, 255, 255), Vector2(pause_box.x + 36, pause_box.y + 14))
         clock.tick(FPS)
         pg.display.flip()
     
@@ -565,6 +655,8 @@ while play:
                 paused_time = pg.time.get_ticks()
             if (event.key == pg.K_m):
                 audio_muted = not audio_muted
+            if (event.key == pg.K_h):
+                show_help = not show_help
             if (event.key == pg.K_r):
                 flyRuler.rule_add_random()
             elif (event.key == pg.K_d):
@@ -577,13 +669,20 @@ while play:
     # Draw
 
     pg.draw.line(screen, (0, 150, 0), (W-100, 0), (W-100, H), 4)
-    renderText(f"S:{score.get():010d}", (255,255,255), Vector2(W*0.85, 8))
+    score_val = score.get()
+    score_str = f"S:{score_val:07d}" if score_val >= 0 else f"S:-{abs(score_val):06d}"
+    renderText(score_str, (255, 255, 255), Vector2(W - 94, 8), size=15)
     pg.draw.line(screen, (0, 150, 0), (W-100, 32), (W, 32), 4)
     pg.draw.line(screen, (0, 150, 0), (W-100, 112), (W, 112), 4)
 
     radar.draw()
     flyRuler.draw()
     gamehandler.draw()
+    renderText("[LMB]Sel [SPC]Fire [ALT]Radio [H]Help [M]Mute", (0, 150, 0), Vector2(8, H - 18), size=12)
+    if audio_muted:
+        renderText("[MUTED]", (255, 90, 90), Vector2(8, 8), size=13)
+    if show_help:
+        draw_help_overlay()
     
     clock.tick(FPS)
     pg.display.flip()
