@@ -235,6 +235,7 @@ class Plane(GameObject):
         self.defense_rocket: "Rocket | None" = None
         self.defense_until: int = 0
         self.evade_dir: Vector2 = Vector2(0, 0)
+        self.spawn_tick: int = pg.time.get_ticks()
 
     def will_enter_center(self) -> bool:
         to_center = window_center - self.position
@@ -307,7 +308,7 @@ class Plane(GameObject):
                 score.turned_back += 1
                 spawn_score_popup(self.position, 30)
             else:
-                if not self.allow_takedown:
+                if not self.allow_takedown or flyRuler.is_exit_in_grace(self):
                     score.add(10)
                     score.cleared_safe += 1
                     spawn_score_popup(self.position, 10)
@@ -473,6 +474,7 @@ class Plane(GameObject):
             self.defense_mode = "intercept_missile" if random() < Plane.ARMY_COUNTER_MISSILE_SHARE else "intercept_guns"
 
     def on_unpause(self, pause_duration: int):
+        self.spawn_tick += pause_duration
         if self.defense_mode is not None:
             self.defense_until += pause_duration
 
@@ -868,23 +870,64 @@ def spawn_score_popup(position: Vector2, delta: int):
     gamehandler.add(FloatingText(f"{sign}{delta}", color, position))
 
 class Rule:
-    def __init__(self, country: str, purpose: str, zone: str):
+    GRACE_MS: int = 7000
+    NEW_BLINK_MS: int = 5000
+
+    def __init__(
+        self,
+        country: str,
+        purpose: str,
+        zone: str,
+        action: str = "DENY",
+        min_speed: float | None = None,
+        permanent: bool = False,
+        created_at: int | None = None,
+    ):
         self.country: str = country
         self.purpose: str = purpose
         self.zone: str = zone
+        self.action: str = action
+        self.min_speed: float | None = min_speed
+        self.permanent: bool = permanent
+        self.created_at: int = pg.time.get_ticks() if created_at is None else created_at
 
     def overlaps(self, other: "Rule") -> bool:
-        if self.country != other.country:
+        if self.permanent or other.permanent:
+            return False
+        if self.action != other.action or self.country != other.country:
+            return False
+        if self.min_speed != other.min_speed:
             return False
         purpose_overlap = self.purpose == other.purpose or self.purpose == "ALL" or other.purpose == "ALL"
         zone_overlap = self.zone == other.zone or self.zone == "ALL" or other.zone == "ALL"
         return purpose_overlap and zone_overlap
 
+    def matches(self, plane: Plane, ignore_zone: bool = False) -> bool:
+        if self.action == "DENY" and self.zone == "CNR" and plane.rerouted:
+            return False
+        if self.country != "*" and self.country != plane.country:
+            return False
+        if self.purpose != "ALL" and self.purpose != plane.purpose:
+            return False
+        if self.min_speed is not None and plane.speed < self.min_speed:
+            return False
+        if ignore_zone or self.zone == "ALL":
+            return True
+        return (window_center - plane.position).length() <= CENTER_ZONE_RADIUS
+
+    def is_in_grace(self, now: int) -> bool:
+        return not self.permanent and (now - self.created_at) < Rule.GRACE_MS
+
+    def is_new(self, now: int) -> bool:
+        return not self.permanent and (now - self.created_at) < Rule.NEW_BLINK_MS
+
+    def format_label(self) -> str:
+        prefix = "+" if self.action == "ALLOW" else ""
+        suffix = f">{int(round(self.min_speed * 100))}" if self.min_speed is not None else ""
+        return f"{prefix}{self.country}.{self.purpose}.{self.zone}{suffix}"
+
     def check(self, plane: Plane):
-        if self.zone == "CNR" and plane.rerouted:
-            return
-        dist = (window_center-plane.position).length()
-        if (self.country == plane.country and (True if self.zone == "ALL" else (CENTER_ZONE_RADIUS >= dist)) and (self.purpose == plane.purpose or self.purpose == "ALL")):
+        if self.action == "DENY" and self.matches(plane):
             plane.allow_takedown = True
 
 class FlyRuler:
@@ -899,9 +942,18 @@ class FlyRuler:
     def countryes_get() -> list[str]:
         return FlyRuler.countryes
 
+    def init_baseline_rules(self):
+        if not any(r.permanent and r.country == "*" and r.purpose == "ARMY" and r.zone == "CNR" for r in self.rules):
+            self.rules.insert(0, Rule("*", "ARMY", "CNR", action="DENY", permanent=True, created_at=0))
+            self.check_planes()
+
     def rule_add(self, rule: Rule) -> bool:
         if any(
-            i.country == rule.country and i.purpose == rule.purpose and i.zone == rule.zone
+            i.action == rule.action
+            and i.country == rule.country
+            and i.purpose == rule.purpose
+            and i.zone == rule.zone
+            and i.min_speed == rule.min_speed
             for i in self.rules
         ):
             return False
@@ -921,18 +973,48 @@ class FlyRuler:
                 return
 
     def rule_remove_random(self):
-        if len(self.rules) == 0:
+        removable = [r for r in self.rules if not r.permanent]
+        if len(removable) == 0:
             return
-        self.rules.remove(choice(self.rules))
+        self.rules.remove(choice(removable))
         self.check_planes()
 
+    def is_plane_exempt(self, plane: Plane, ignore_zone: bool = False) -> bool:
+        return any(r.action == "ALLOW" and r.matches(plane, ignore_zone=ignore_zone) for r in self.rules)
+
     def matches_center_rule(self, plane: Plane) -> bool:
+        if self.is_plane_exempt(plane, ignore_zone=True):
+            return False
         return any(
-            rule.zone == "CNR"
-            and rule.country == plane.country
-            and (rule.purpose == plane.purpose or rule.purpose == "ALL")
+            rule.action == "DENY"
+            and rule.zone == "CNR"
+            and rule.matches(plane, ignore_zone=True)
             for rule in self.rules
         )
+
+    def is_exit_in_grace(self, plane: Plane) -> bool:
+        if plane.refused_detour:
+            return False
+        now = pg.time.get_ticks()
+        matching_denies = [
+            r for r in self.rules
+            if r.action == "DENY" and r.matches(plane, ignore_zone=(r.zone == "ALL"))
+        ]
+        if not matching_denies:
+            return False
+        return all(r.is_in_grace(now) and plane.spawn_tick < r.created_at for r in matching_denies)
+
+    def get_violation_reason(self, plane: Plane) -> str | None:
+        if self.is_plane_exempt(plane):
+            return None
+        for r in self.rules:
+            if r.action == "DENY" and r.matches(plane):
+                return r.format_label()
+        if plane.refused_detour:
+            for r in self.rules:
+                if r.action == "DENY" and r.zone == "CNR" and r.matches(plane, ignore_zone=True):
+                    return r.format_label()
+        return None
 
     def check_planes(self):
         planes = [x for x in gamehandler.get() if type(x) is Plane]
@@ -950,6 +1032,8 @@ class FlyRuler:
                 plane.radio_attempted = False
 
     def check_plane(self, plane: Plane):
+        if self.is_plane_exempt(plane):
+            return
         for rule in self.rules:
             rule.check(plane)
 
@@ -1083,7 +1167,7 @@ paused_time: int = 0
 show_help: bool = False
 debug_mode: bool = "--debug" in sys.argv
 
-def reset_game():
+def reset_game(include_baseline: bool = False):
     global last_plane, last_rule_change, paused, paused_time, show_help
     now = pg.time.get_ticks()
     radar.selected_plane = None
@@ -1091,6 +1175,8 @@ def reset_game():
     radar.last_radio_tick = now - Radar.RADIO_COOLDOWN_MS
     gamehandler.gameobjects.clear()
     flyRuler.rules.clear()
+    if include_baseline:
+        flyRuler.init_baseline_rules()
     score.reset()
     gamehandler.add(Plane())
     last_plane = now + randint(5000, 15000)
@@ -1099,6 +1185,7 @@ def reset_game():
     paused_time = 0
     show_help = False
 
+flyRuler.init_baseline_rules()
 gamehandler.add(Plane())
 
 def draw_help_overlay():
@@ -1156,13 +1243,16 @@ def main():
                         last_plane += pause_duration
                         last_rule_change += pause_duration
                         radar.last_radio_tick += pause_duration
+                        for r in flyRuler.rules:
+                            if not r.permanent:
+                                r.created_at += pause_duration
                         for obj in gamehandler.get():
                             obj.on_unpause(pause_duration)
                         paused = False
                     elif (event.key == pg.K_m):
                         audio_muted = not audio_muted
                     elif (event.key == pg.K_F5):
-                        reset_game()
+                        reset_game(include_baseline=True)
 
             draw_pause_overlay()
             clock.tick(FPS)
@@ -1217,7 +1307,7 @@ def main():
                 if (event.key == pg.K_h):
                     show_help = not show_help
                 if (event.key == pg.K_F5):
-                    reset_game()
+                    reset_game(include_baseline=True)
                 if debug_mode or (event.mod & pg.KMOD_SHIFT):
                     if (event.key == pg.K_r):
                         flyRuler.rule_add_random()
