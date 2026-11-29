@@ -213,7 +213,7 @@ class Plane(GameObject):
         self.direction = safe_normalize(self.destination - self.position)
         if self.direction.length_squared() == 0:
             self.direction = safe_normalize(window_center - self.position)
-        self.speed = random()/6
+        self.speed = 0.04 + random() * 0.13
         self.selected = False
         self.default_color = (0, 255, 0)
         self.selected_color = (255, 255, 255)
@@ -270,7 +270,10 @@ class Plane(GameObject):
         else:
             sign = 1 if da >= 0 else -1
 
-        alpha_p = math.acos(min(1.0, r_safe / max(1.0, p_vec.length())))
+        if p_vec.length() < r_safe:
+            alpha_p = 0.38
+        else:
+            alpha_p = math.acos(min(1.0, r_safe / max(1.0, p_vec.length())))
         alpha_d = math.acos(min(1.0, r_safe / max(1.0, d_vec.length())))
         start_ang = a_p + sign * alpha_p
         end_ang = a_d - sign * alpha_d
@@ -325,17 +328,7 @@ class Plane(GameObject):
                 gamehandler.add(Detection(self.position))
             self.spotted = spotted
         if (not self.allow_takedown and (self.position-window_center).length()<=CENTER_ZONE_RADIUS): flyRuler.check_plane(self)
-        if (self.get_back): 
-            target = safe_normalize(self.return_point - self.position)
-            if target.length_squared() > 0:
-                self.direction = turn_towards(self.direction, target, 0.25 + self.speed * 1.8)
-        elif (self.rerouted and self.reroute_waypoints):
-            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(8.0, self.speed * 5):
-                self.reroute_waypoints.pop(0)
-            target = safe_normalize(self.reroute_waypoints[0] - self.position)
-            if target.length_squared() > 0:
-                self.direction = turn_towards(self.direction, target, 0.55 + self.speed * 4.0)
-        elif self.defense_mode in ("intercept_missile", "intercept_guns"):
+        if self.defense_mode in ("intercept_missile", "intercept_guns"):
             now = pg.time.get_ticks()
             if self.defense_rocket is None or self.defense_rocket not in gamehandler.get() or now >= self.defense_until:
                 self.defense_mode = None
@@ -360,6 +353,16 @@ class Plane(GameObject):
                 self.defense_mode = None
             elif self.evade_dir.length_squared() > 0:
                 self.direction = turn_towards(self.direction, self.evade_dir, 0.9 + self.speed * 4.0)
+        elif (self.get_back): 
+            target = safe_normalize(self.return_point - self.position)
+            if target.length_squared() > 0:
+                self.direction = turn_towards(self.direction, target, 0.25 + self.speed * 1.8)
+        elif (self.rerouted and self.reroute_waypoints):
+            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(8.0, self.speed * 5):
+                self.reroute_waypoints.pop(0)
+            target = safe_normalize(self.reroute_waypoints[0] - self.position)
+            if target.length_squared() > 0:
+                self.direction = turn_towards(self.direction, target, 0.95 + self.speed * 5.0)
         else:
             dest_out = window_center + safe_normalize(self.destination - window_center) * (MAP_RADIUS + 10)
             target = safe_normalize(dest_out - self.position)
@@ -402,7 +405,7 @@ class Plane(GameObject):
         gamehandler.remove(self)
 
     def on_message(self):
-        if self.get_back or self.rerouted:
+        if self.get_back or (self.rerouted and not self.allow_takedown):
             return
         if self.confirmed_violator:
             gamehandler.add(FloatingText("HOSTILE", (255, 90, 90), self.position))
@@ -1000,8 +1003,17 @@ class Radar:
         if (not self.selected_plane is None): 
             self.selected_plane.selected = False
             self.selected_plane = None
-        plane = gamehandler.findClosest(Plane, position)
-        if (not (plane is None) and (plane.position - position).length() <= 10):
+        pos = Vector2(position)
+        visible_planes = [
+            obj for obj in gamehandler.get()
+            if type(obj) is Plane
+            and obj.spotted
+            and (obj.position - window_center).length() <= RADAR_VISION_RADIUS
+        ]
+        if not visible_planes:
+            return
+        plane = min(visible_planes, key=lambda p: (p.position - pos).length())
+        if (plane.position - pos).length() <= 10:
             self.selected_plane = plane
             plane.selected = True
             play_sound(sound_selection)
