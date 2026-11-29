@@ -709,30 +709,32 @@ def reset_game():
 gamehandler.add(Plane())
 
 def draw_help_overlay():
-    box = pg.Rect(45, 75, 410, 340)
+    box = pg.Rect(40, 68, 420, 355)
     pg.draw.rect(screen, (10, 20, 10), box)
     pg.draw.rect(screen, (0, 180, 0), box, 2)
     lines = [
         ("CONTROLS & RULES (H to close)", (0, 255, 120), 16),
         ("LMB: Select spotted plane on radar", (220, 220, 220), 14),
-        ("SPACE: Launch interceptor missile at target", (220, 220, 220), 14),
+        ("ALT: Radio target (3s cooldown)", (220, 220, 220), 14),
+        ("  - Identifies violator (red ring if hostile)", (180, 220, 180), 13),
+        ("  - Warns CNR target before center (+30 RTB)", (180, 220, 180), 13),
+        ("SPACE: Launch predictive intercept missile", (220, 220, 220), 14),
         ("RMB: Detonate missile near cursor", (220, 220, 220), 14),
-        ("ALT: Radio CIVIL violator to turn back (+30)", (220, 220, 220), 14),
         ("ESC: Pause   |   M: Mute   |   F5: Restart", (220, 220, 220), 14),
-        ("", (220, 220, 220), 10),
+        ("", (220, 220, 220), 8),
         ("NO-FLY LIST FORMAT: COUNTRY.TYPE.ZONE", (0, 255, 120), 15),
         ("TYPE: CIVIL / ARMY / ALL", (200, 200, 200), 14),
         ("ZONE: ALL (whole radar) / CNR (inner ring)", (200, 200, 200), 14),
-        ("", (220, 220, 220), 10),
-        ("Red ring = authorized takedown target", (255, 120, 120), 14),
+        ("", (220, 220, 220), 8),
+        ("Red ring appears only after radio check", (255, 120, 120), 14),
         ("Wrong shootdown: -25 CIVIL / -60 ARMY", (255, 120, 120), 14),
         ("Missed violator: -25   |   Legal exit: +10", (200, 200, 200), 14),
     ]
-    y = box.y + 14
+    y = box.y + 12
     for text, color, size in lines:
         if text:
-            renderText(text, color, Vector2(box.x + 16, y), size=size)
-        y += 22 if size >= 14 else 10
+            renderText(text, color, Vector2(box.x + 14, y), size=size)
+        y += 20 if size >= 13 else 8
 
 def draw_pause_overlay():
     pause_box = pg.Rect((W - 100) / 2 - 120, H / 2 - 75, 240, 150)

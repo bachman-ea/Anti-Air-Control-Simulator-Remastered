@@ -33,17 +33,20 @@ python -m unittest discover -s tests -v
    - `COUNTRY`: `DE`, `IT`, `PT`, `SI`, `FR`, `CZ`, `RF`, `UK`, `BY`, `TY`, `AZ`, `KZ`
    - `TYPE`: `CIVIL`, `ARMY`, or `ALL`
    - `ZONE`: `ALL` (entire radar) or `CNR` (inner ring)
-3. **Violators:** Aircraft violating an active rule are highlighted with a **red circle**.
-4. **Actions:**
-   - Select a target (`LMB`) to view telemetry and projected flight path.
-   - For `CIVIL` violators, press `Alt` to radio an **RTB** (return-to-base) order (`+30` pts if accepted and the plane exits safely).
-   - Press `Space` to launch an interceptor missile from the center battery, or `RMB` near a missile to detonate it manually.
+3. **Identification & Radio (`Alt`, 3s cooldown):**
+   - Violators are **not** highlighted with a red circle automatically — you must check the **NO-FLY LIST** and hail targets via radio (`Alt`).
+   - If a plane matches an active rule and refuses to cooperate (or is `ARMY`), radar marks it with a **red circle** (`HOSTILE` / `REFUSED`).
+   - If a plane matches a **`CNR`** rule while still **outside** the central ring on an intersecting path, hailing it attempts a course warning: if accepted, it reroutes around the center (`REROUTED`, `+30` pts on safe exit); if refused (`REFUSED`), it becomes an authorized red-ring target immediately.
+   - `CIVIL` violators inside an active zone may accept an **RTB** (return-to-base) order (`+30` pts on exit).
+4. **Predictive Interception:**
+   - Press `Space` to launch a missile that computes a straight-line lead intercept point against the target's velocity vector.
+   - Press `RMB` near a missile to detonate it manually.
 
 ### Scoring
 
 | Event | Points |
 | --- | --- |
-| Civil violator turns back (`RTB`) | `+30` |
+| Violator turns back (`RTB`) or reroutes around `CNR` (`REROUTED`) | `+30` |
 | Military violator shot down | `+25` |
 | Civil violator shot down | `+10` |
 | Legal flight exits safely | `+10` |
@@ -57,7 +60,7 @@ python -m unittest discover -s tests -v
 | `Left Click (LMB)` | Select plane on radar |
 | `Space` | Launch interceptor missile at selected plane |
 | `Right Click (RMB)` | Detonate missile near cursor |
-| `Left / Right Alt` | Radio selected `CIVIL` violator to turn back |
+| `Left / Right Alt` | Radio selected plane (identify / warn `CNR` / `RTB`, 3s cooldown) |
 | `H` | Toggle in-game controls & rules overlay |
 | `M` | Mute / unmute audio |
 | `Esc` | Pause / Resume (shows mission stats) |
