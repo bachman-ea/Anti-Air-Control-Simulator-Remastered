@@ -1116,11 +1116,43 @@ class FlyRuler:
 
     
     def draw(self):
-        renderText(" NO-FLY LIST", (255, 255, 255), self.draw_point)
-        for i, rule in enumerate(self.rules, start=1):
-            y = self.draw_point.y + 24 * i
-            if y + 18 <= H:
-                renderText(f"{rule.country}.{rule.purpose}.{rule.zone}", (255, 255, 255), Vector2(self.draw_point.x, y))
+        now = pg.time.get_ticks()
+        x = W - 94
+        renderText("NO-FLY LIST", (255, 255, 255), Vector2(x, 118), size=14)
+        sorted_rules = sorted(
+            self.rules,
+            key=lambda r: (
+                0 if r.action == "ALLOW" else 1,
+                0 if r.zone == "ALL" else 1,
+                0 if r.permanent else 1,
+                r.country,
+                r.purpose,
+            ),
+        )
+        y = 140
+        drawn = 0
+        for rule in sorted_rules:
+            if y + 20 > H - 16:
+                break
+            if rule.action == "ALLOW":
+                color = (80, 235, 120)
+            elif rule.zone == "ALL":
+                color = (255, 100, 100)
+            elif rule.purpose == "ARMY":
+                color = (255, 175, 70)
+            else:
+                color = (210, 235, 255)
+            label = rule.format_label()
+            if rule.is_new(now):
+                if (now // 350) % 2 == 0:
+                    label = f"*{label}"
+                    color = (255, 255, 140)
+            renderText(label, color, Vector2(x, y), size=12)
+            y += 20
+            drawn += 1
+        hidden = len(sorted_rules) - drawn
+        if hidden > 0:
+            renderText(f"+{hidden} MORE", (160, 160, 160), Vector2(x, H - 18), size=12)
 
 class Score:
     def __init__(self):
@@ -1208,10 +1240,14 @@ class Radar:
     def draw(self):
         pg.draw.circle(screen, (0, 150, 0), window_center, 3)
         if (not self.selected_plane is None):
-            renderText(f"{self.selected_plane.country}-{self.selected_plane.number}", (255, 255, 255), Vector2(W*0.85, 40))
-            renderText(f"P:[{int(self.selected_plane.position.x):3d}, {int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(W*0.85, 56))
-            renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):04d}, {int(self.selected_plane.direction.y*self.selected_plane.speed*100):04d}]", (255, 255, 255), Vector2(W*0.85, 72))
-            renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(W*0.85, 88))
+            renderText(f"{self.selected_plane.country}-{self.selected_plane.number}", (255, 255, 255), Vector2(W - 94, 38), size=14)
+            renderText(f"P:[{int(self.selected_plane.position.x):3d},{int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(W - 94, 53), size=13)
+            renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):03d},{int(self.selected_plane.direction.y*self.selected_plane.speed*100):03d}]", (255, 255, 255), Vector2(W - 94, 68), size=13)
+            renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(W - 94, 83), size=13)
+            if self.selected_plane.confirmed_violator:
+                reason = flyRuler.get_violation_reason(self.selected_plane)
+                if reason:
+                    renderText(f"!{reason}", (255, 100, 100), Vector2(W - 94, 97), size=11)
             norm: Vector2 = safe_normalize(self.selected_plane.position - window_center)
             if norm.length_squared() > 0:
                 dist: float = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
