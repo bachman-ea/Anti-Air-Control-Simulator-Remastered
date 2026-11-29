@@ -552,11 +552,13 @@ class Score:
 
 class Radar:
     radar_speed_tick: int = 1200
+    RADIO_COOLDOWN_MS: int = 3000
 
     def __init__(self):
         self.draw_priorety = 5
         self.selected_plane: Plane = None
         self.radar_tick: int = 0
+        self.last_radio_tick: int = -Radar.RADIO_COOLDOWN_MS
 
     def update(self):
         self.radar_tick += 1000/FPS
@@ -587,9 +589,17 @@ class Radar:
         if (not (rocket is None) and (rocket.position - pos).length() <= 10):
             rocket.explode()
 
+    def radio_cooldown_remaining(self) -> float:
+        elapsed = pg.time.get_ticks() - self.last_radio_tick
+        return max(0.0, (Radar.RADIO_COOLDOWN_MS - elapsed) / 1000.0)
+
     def send_message(self):
         if self.selected_plane is None:
             return
+        if self.radio_cooldown_remaining() > 0:
+            gamehandler.add(FloatingText("RADIO CD", (255, 180, 0), self.selected_plane.position))
+            return
+        self.last_radio_tick = pg.time.get_ticks()
         self.selected_plane.on_message()
 
     def draw(self):
@@ -636,6 +646,7 @@ def reset_game():
     now = pg.time.get_ticks()
     radar.selected_plane = None
     radar.radar_tick = 0
+    radar.last_radio_tick = now - Radar.RADIO_COOLDOWN_MS
     gamehandler.gameobjects.clear()
     flyRuler.rules.clear()
     score.reset()
@@ -700,6 +711,7 @@ def main():
                         pause_duration = pg.time.get_ticks() - paused_time
                         last_plane += pause_duration
                         last_rule_change += pause_duration
+                        radar.last_radio_tick += pause_duration
                         for obj in gamehandler.get():
                             obj.on_unpause(pause_duration)
                         paused = False
@@ -784,6 +796,10 @@ def main():
         radar.draw()
         flyRuler.draw()
         gamehandler.draw()
+        cd = radar.radio_cooldown_remaining()
+        radio_label = f"RADIO: {cd:.1f}s" if cd > 0 else "RADIO: READY"
+        radio_color = (255, 180, 0) if cd > 0 else (0, 200, 0)
+        renderText(radio_label, radio_color, Vector2(8, H - 34), size=13)
         renderText("[LMB]Sel [SPC]Fire [ALT]Radio [H]Help [M]Mute", (0, 150, 0), Vector2(8, H - 18), size=12)
         if audio_muted:
             renderText("[MUTED]", (255, 90, 90), Vector2(8, 8), size=13)
