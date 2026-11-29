@@ -443,6 +443,11 @@ class Rocket(GameObject):
         gamehandler.add(Explosion(self.position))
         gamehandler.remove(self)
 
+    def destroy_by_countermeasure(self, label: str):
+        gamehandler.add(Explosion(self.position, radius=7, damage_planes=False))
+        gamehandler.add(FloatingText(label, (255, 110, 90), self.position))
+        gamehandler.remove(self)
+
     def calculateDirection(self):
         if self.target is None:
             return
@@ -469,16 +474,88 @@ class Rocket(GameObject):
         self.launch_tick += pause_duration
         self.time_since_smoke += pause_duration
 
+class CounterRocket(GameObject):
+    SPEED: float = 1.35
+    LIFETIME_MS: int = 4500
+
+    def __init__(self, position: Vector2, target_rocket: Rocket):
+        super().__init__(position, 4)
+        self.target_rocket: Rocket = target_rocket
+        self.launch_tick: int = pg.time.get_ticks()
+        self.time_since_smoke: int = pg.time.get_ticks()
+        self.direction: Vector2 = Vector2(0, -1)
+        self._update_direction()
+
+    def _update_direction(self):
+        if self.target_rocket is None:
+            return
+        target_vel = self.target_rocket.direction * self.target_rocket.speed
+        aim = compute_intercept_point(self.position, CounterRocket.SPEED, self.target_rocket.position, target_vel)
+        direction = safe_normalize(aim - self.position)
+        if direction.length_squared() > 0:
+            self.direction = direction
+
+    def update(self):
+        now = pg.time.get_ticks()
+        if self.target_rocket not in gamehandler.get() or now - self.launch_tick >= CounterRocket.LIFETIME_MS:
+            gamehandler.add(Explosion(self.position, radius=4, damage_planes=False))
+            gamehandler.remove(self)
+            return
+        self._update_direction()
+        self.position += self.direction * CounterRocket.SPEED
+        if (self.target_rocket.position - self.position).length() <= 7:
+            self.target_rocket.destroy_by_countermeasure("INTERCEPTED")
+            gamehandler.remove(self)
+            return
+        if self.time_since_smoke + 60 <= now:
+            self.time_since_smoke = now
+            gamehandler.add(Smoke(self.position - self.direction * 4, 1.5, randint(1000, 2200)))
+
+    def draw(self):
+        pg.draw.line(screen, (255, 100, 60), self.position - self.direction * 4, self.position + self.direction * 4, 2)
+
+    def on_unpause(self, pause_duration: int):
+        self.launch_tick += pause_duration
+        self.time_since_smoke += pause_duration
+
+class TracerBurst(GameObject):
+    def __init__(self, start_pos: Vector2, end_pos: Vector2, lifetime: int = 260):
+        super().__init__(start_pos, 5)
+        self.lifetime = lifetime
+        self.spawntick = pg.time.get_ticks()
+        base_dir = safe_normalize(end_pos - start_pos)
+        if base_dir.length_squared() == 0:
+            base_dir = Vector2(1, 0)
+        dist = max(12.0, (end_pos - start_pos).length())
+        self.streaks: list[tuple[Vector2, Vector2]] = []
+        for spread in (-4.0, 0.0, 4.0):
+            d = base_dir.rotate(spread)
+            t0 = 0.1 + random() * 0.25
+            t1 = min(1.0, t0 + 0.35 + random() * 0.2)
+            self.streaks.append((start_pos + d * (dist * t0), start_pos + d * (dist * t1)))
+
+    def update(self):
+        if self.spawntick + self.lifetime <= pg.time.get_ticks():
+            gamehandler.remove(self)
+
+    def draw(self):
+        for p1, p2 in self.streaks:
+            pg.draw.line(screen, (255, 235, 130), p1, p2, 1)
+
+    def on_unpause(self, pause_duration: int):
+        self.spawntick += pause_duration
+
 class Explosion(GameObject):
-    def __init__(self, position):
+    def __init__(self, position, radius: float = 10, damage_planes: bool = True):
         super().__init__(position, 2)
         play_sound(sound_explosion)
-        self.radius = 10
-        targets = list(filter(lambda x: type(x) is Plane, gamehandler.get()))
-        for target in targets:
-            if (target.position - self.position).length() <= self.radius:
-                target.takedown()
-        for i in range(25):
+        self.radius = radius
+        if damage_planes:
+            targets = list(filter(lambda x: type(x) is Plane, gamehandler.get()))
+            for target in targets:
+                if (target.position - self.position).length() <= self.radius:
+                    target.takedown()
+        for i in range(25 if damage_planes else 12):
             gamehandler.add(Smoke(self.position+Vector2((random()-0.5)*20, (random()-0.5)*20), randint(2,5), randint(3500, 6000)))
     
     def update(self):
