@@ -336,7 +336,6 @@ class Plane(GameObject):
                     dist = (self.defense_rocket.position - self.position).length()
                     if self.defense_mode == "intercept_missile" and dist <= 165 and (angle_diff <= 25 or dist <= 28):
                         gamehandler.add(CounterRocket(self.position + self.direction * 6, self.defense_rocket))
-                        gamehandler.add(FloatingText("COUNTER!", (255, 110, 80), self.position))
                         play_sound(sound_selection)
                         self.defense_mode = None
                         self.defense_rocket = None
@@ -447,7 +446,6 @@ class Plane(GameObject):
             self.evade_dir = opt1 if opt1.dot(self.direction) >= opt2.dot(self.direction) else opt2
             self.defense_mode = "chaff_evade"
             self.defense_until = pg.time.get_ticks() + 2600
-            gamehandler.add(FloatingText("CHAFF", (160, 230, 255), self.position))
             play_sound(sound_detection)
             return
 
@@ -459,7 +457,6 @@ class Plane(GameObject):
             self.defense_mode = "intercept_guns"
         else:
             self.defense_mode = "intercept_missile" if random() < Plane.ARMY_COUNTER_MISSILE_SHARE else "intercept_guns"
-        gamehandler.add(FloatingText("EVADING!", (255, 160, 60), self.position))
 
     def on_unpause(self, pause_duration: int):
         if self.defense_mode is not None:
@@ -523,9 +520,8 @@ class Rocket(GameObject):
         gamehandler.add(Explosion(self.position))
         gamehandler.remove(self)
 
-    def destroy_by_countermeasure(self, label: str):
+    def destroy_by_countermeasure(self):
         gamehandler.add(Explosion(self.position, radius=7, damage_planes=False))
-        gamehandler.add(FloatingText(label, (255, 110, 90), self.position))
         gamehandler.remove(self)
 
     def calculateDirection(self):
@@ -584,7 +580,7 @@ class CounterRocket(GameObject):
         self._update_direction()
         self.position += self.direction * CounterRocket.SPEED
         if (self.target_rocket.position - self.position).length() <= 7:
-            self.target_rocket.destroy_by_countermeasure("INTERCEPTED")
+            self.target_rocket.destroy_by_countermeasure()
             gamehandler.remove(self)
             return
         if self.time_since_smoke + 60 <= now:
@@ -672,7 +668,7 @@ class TracerBurst(GameObject):
                 and (r["pos"] - self.target_rocket.position).length() <= 7.0
             ):
                 self.hit_triggered = True
-                self.target_rocket.destroy_by_countermeasure("SHOT DOWN")
+                self.target_rocket.destroy_by_countermeasure()
                 target_alive = False
                 continue
             if r["traveled"] < TracerBurst.MAX_RANGE and (r["pos"] - window_center).length() <= MAP_RADIUS:
