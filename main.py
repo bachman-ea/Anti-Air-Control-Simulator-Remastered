@@ -1075,7 +1075,7 @@ class FlyRuler:
         now = pg.time.get_ticks()
         matching_denies = [
             r for r in self.rules
-            if r.action == "DENY" and r.matches(plane, ignore_zone=(r.zone == "ALL"))
+            if r.action == "DENY" and r.matches(plane, ignore_zone=True)
         ]
         if not matching_denies:
             return False
