@@ -351,6 +351,70 @@ class SmokeTests(unittest.TestCase):
         game.radar.select_plane(hidden.position)
         self.assertIs(game.radar.selected_plane, hidden)
 
+    def test_baseline_doctrine_and_allow_corridor_exception(self):
+        game.reset_game(include_baseline=True)
+        self.assertEqual(len(game.flyRuler.rules), 1)
+        self.assertEqual(game.flyRuler.rules[0].format_label(), "*.ARMY.CNR")
+
+        jet = game.Plane()
+        jet.country = "DE"
+        jet.purpose = "ARMY"
+        jet.position = game.window_center.copy()
+        game.gamehandler.add(jet)
+        game.flyRuler.check_planes()
+        self.assertTrue(jet.allow_takedown)
+
+        # Green corridor ALLOW exempts DE military aircraft from *.ARMY.CNR
+        game.flyRuler.rule_add(game.Rule("DE", "ARMY", "CNR", action="ALLOW"))
+        self.assertFalse(jet.allow_takedown)
+
+        # Permanent baseline cannot be removed by random removal
+        game.flyRuler.rule_remove_random()
+        self.assertTrue(any(r.permanent for r in game.flyRuler.rules))
+
+    def test_speed_limit_rule_and_grace_period(self):
+        slow = game.Plane()
+        slow.country = "FR"
+        slow.purpose = "CIVIL"
+        slow.speed = 0.08
+        slow.position = game.window_center.copy()
+
+        fast = game.Plane()
+        fast.country = "FR"
+        fast.purpose = "CIVIL"
+        fast.speed = 0.15
+        fast.position = game.window_center.copy()
+
+        game.gamehandler.add(slow)
+        game.gamehandler.add(fast)
+
+        rule = game.Rule("*", "ALL", "CNR", min_speed=0.12)
+        rule.created_at = game.pg.time.get_ticks() + 100
+        # Ensure plane spawned before rule for grace period check
+        fast.spawn_tick = rule.created_at - 1000
+        game.flyRuler.rule_add(rule)
+
+        self.assertFalse(slow.allow_takedown)
+        self.assertTrue(fast.allow_takedown)
+        self.assertTrue(game.flyRuler.is_exit_in_grace(fast))
+
+        # Exiting during grace period awards safe exit (+10) instead of -25 penalty
+        fast.position = game.window_center + Vector2(game.MAP_RADIUS + 5, 0)
+        fast.update()
+        self.assertEqual(game.score.get(), 10)
+        self.assertEqual(game.score.mistakes, 0)
+
+    def test_scenario_escalation_progression(self):
+        game.flyRuler.init_baseline_rules()
+        game.flyRuler.scenario_type = "escalation"
+        game.flyRuler.scenario_country = "KZ"
+        game.flyRuler.scenario_stage = 1
+        game.flyRuler.rule_add(game.Rule("KZ", "ARMY", "ALL"))
+
+        game.flyRuler.advance_scenario()
+        self.assertEqual(game.flyRuler.scenario_stage, 2)
+        self.assertTrue(any(r.country == "KZ" and r.purpose == "CIVIL" and r.zone == "CNR" for r in game.flyRuler.rules))
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
