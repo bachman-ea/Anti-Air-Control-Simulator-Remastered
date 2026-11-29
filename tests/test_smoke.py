@@ -286,6 +286,71 @@ class SmokeTests(unittest.TestCase):
         self.assertIn(rocket_miss, game.gamehandler.get())
         self.assertNotIn(burst_miss, game.gamehandler.get())
 
+    def test_rtb_targets_nearest_boundary_point(self):
+        plane = game.Plane()
+        plane.purpose = "CIVIL"
+        plane.allow_takedown = True
+        plane.allow_back = True
+        plane.return_point = game.window_center + Vector2(-game.MAP_RADIUS, 0)
+        plane.position = game.window_center + Vector2(120, 40)
+        plane.on_message()
+
+        self.assertTrue(plane.get_back)
+        self.assertGreater(plane.return_point.x, game.window_center.x)
+        expected_dir = (plane.position - game.window_center).normalize()
+        actual_dir = (plane.return_point - game.window_center).normalize()
+        self.assertAlmostEqual(expected_dir.x, actual_dir.x, places=4)
+        self.assertAlmostEqual(expected_dir.y, actual_dir.y, places=4)
+
+    def test_close_range_cnr_reroute_stays_outside_center(self):
+        plane = game.Plane()
+        plane.position = game.window_center + Vector2(0, -132)
+        plane.destination = game.window_center + Vector2(0, game.MAP_RADIUS)
+        plane.direction = Vector2(0, 1)
+        plane.speed = 0.16
+        plane.start_reroute()
+        game.gamehandler.add(plane)
+
+        min_dist = 999.0
+        for _ in range(5000):
+            if plane not in game.gamehandler.get():
+                break
+            min_dist = min(min_dist, (plane.position - game.window_center).length())
+            plane.update()
+
+        self.assertNotIn(plane, game.gamehandler.get())
+        self.assertGreater(min_dist, game.CENTER_ZONE_RADIUS)
+
+    def test_rerouted_plane_accepts_rtb_if_all_rule_added(self):
+        plane = game.Plane()
+        plane.country = "DE"
+        plane.purpose = "CIVIL"
+        plane.allow_back = True
+        plane.position = game.window_center + Vector2(0, -180)
+        plane.rerouted = True
+        game.gamehandler.add(plane)
+
+        game.flyRuler.rule_add(game.Rule("DE", "CIVIL", "ALL"))
+        self.assertTrue(plane.allow_takedown)
+
+        plane.on_message()
+        self.assertTrue(plane.get_back)
+        self.assertFalse(plane.rerouted)
+
+    def test_select_plane_ignores_unspotted_and_minimum_speed(self):
+        hidden = game.Plane()
+        self.assertGreaterEqual(hidden.speed, 0.04)
+        hidden.spotted = False
+        hidden.position = game.window_center + Vector2(50, 0)
+        game.gamehandler.add(hidden)
+
+        game.radar.select_plane(hidden.position)
+        self.assertIsNone(game.radar.selected_plane)
+
+        hidden.spotted = True
+        game.radar.select_plane(hidden.position)
+        self.assertIs(game.radar.selected_plane, hidden)
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
