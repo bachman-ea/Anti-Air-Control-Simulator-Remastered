@@ -205,6 +205,57 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(game.score.turned_back, 1)
         self.assertEqual(game.score.get(), 30)
 
+    def test_army_chaff_spoofs_missile_and_consumes_charge(self):
+        plane = game.Plane()
+        plane.purpose = "ARMY"
+        plane.defense_charges = 1
+        plane.position = game.window_center + Vector2(120, 0)
+        game.gamehandler.add(plane)
+
+        rocket = game.Rocket(plane)
+        game.gamehandler.add(rocket)
+        plane.on_missile_threat(rocket, force_mode="chaff")
+
+        self.assertEqual(plane.defense_charges, 0)
+        self.assertEqual(plane.defense_mode, "chaff_evade")
+        self.assertIsInstance(rocket.target, game.ChaffCloud)
+
+        # Second missile cannot trigger another countermeasure on the same jet
+        rocket2 = game.Rocket(plane)
+        plane.defense_mode = None
+        plane.on_missile_threat(rocket2, force_mode="chaff")
+        self.assertIs(rocket2.target, plane)
+
+        # CIVIL aircraft never deploy military countermeasures
+        civil = game.Plane()
+        civil.purpose = "CIVIL"
+        civil.defense_charges = 1
+        r_civil = game.Rocket(civil)
+        civil.on_missile_threat(r_civil, force_mode="chaff")
+        self.assertIs(r_civil.target, civil)
+
+    def test_counter_rocket_intercepts_missile_safely(self):
+        plane = game.Plane()
+        plane.purpose = "ARMY"
+        plane.spotted = True
+        plane.position = game.window_center + Vector2(150, 0)
+        game.gamehandler.add(plane)
+
+        rocket = game.Rocket(plane)
+        rocket.position = game.window_center + Vector2(60, 0)
+        game.gamehandler.add(rocket)
+
+        counter = game.CounterRocket(plane.position - Vector2(6, 0), rocket)
+        game.gamehandler.add(counter)
+
+        for _ in range(120):
+            if rocket not in game.gamehandler.get():
+                break
+            counter.update()
+
+        self.assertNotIn(rocket, game.gamehandler.get())
+        self.assertIn(plane, game.gamehandler.get())
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
