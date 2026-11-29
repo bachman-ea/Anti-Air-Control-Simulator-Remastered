@@ -96,11 +96,13 @@ class GameHandler:
         self.gameobjects.append(gameobject)
 
     def remove(self, gameobject: GameObject):
-        self.gameobjects.remove(gameobject)
+        if gameobject in self.gameobjects:
+            self.gameobjects.remove(gameobject)
 
     def update(self):
-        for object in self.gameobjects:
-            object.update()
+        for obj in list(self.gameobjects):
+            if obj in self.gameobjects:
+                obj.update()
 
     def draw(self):
         sortedgameobjects = sorted(self.gameobjects, key=lambda x: x.draw_priorety)
@@ -144,6 +146,7 @@ class Plane(GameObject):
             else:
                 score.add(10) if not self.allow_takedown else score.sub(25)
             gamehandler.remove(self)
+            return
         if (not self.spotted):
             spotted = is_point_in_triangle(
             self.position, 
@@ -201,8 +204,11 @@ class Rocket(GameObject):
         self.stage = 0
 
     def update(self):
+        if self.target is not None and self.target not in gamehandler.get():
+            self.target = None
         if ((self.speed <= 0.05 and self.stage >= 2) or (self.target is None) or ((self.target.position-self.position).length() <= 5)):
             self.explode()
+            return
         else:
             self.calculateDirection()
             self.speed = pg.math.lerp(self.speed, self.target_speed, 0.04 if self.stage == 1 else 0.0035)
@@ -231,6 +237,8 @@ class Rocket(GameObject):
         gamehandler.remove(self)
 
     def calculateDirection(self):
+        if self.target is None:
+            return
         direction = safe_normalize(self.target.position - self.position)
         if direction.length_squared() > 0:
             self.direction = direction
@@ -369,18 +377,23 @@ class Radar:
 
     def update(self):
         self.radar_tick += 1000/FPS
+        if self.selected_plane is not None and self.selected_plane not in gamehandler.get():
+            self.selected_plane.selected = False
+            self.selected_plane = None
 
     def select_plane(self, position: Vector2):
-        if (not radar.selected_plane is None): 
-            radar.selected_plane.selected = False
-            radar.selected_plane = None
+        if (not self.selected_plane is None): 
+            self.selected_plane.selected = False
+            self.selected_plane = None
         plane = gamehandler.findClosest(Plane, position)
         if (not (plane is None) and (plane.position - position).length() <= 10):
-            radar.selected_plane = plane
+            self.selected_plane = plane
             plane.selected = True
             sound_mainchannel.play(sound_selection)
 
     def launch_rocket(self):
+        if self.selected_plane is None:
+            return
         gamehandler.add(Rocket(self.selected_plane))
         self.selected_plane.selected = False
         self.selected_plane = None
@@ -392,6 +405,8 @@ class Radar:
             rocket.explode()
 
     def send_message(self):
+        if self.selected_plane is None:
+            return
         self.selected_plane.on_message()
 
     def draw(self):
