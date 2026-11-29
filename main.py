@@ -341,11 +341,7 @@ class Plane(GameObject):
                         self.defense_mode = None
                         self.defense_rocket = None
                     elif self.defense_mode == "intercept_guns" and dist <= 95 and (angle_diff <= 22 or dist <= 25):
-                        gamehandler.add(TracerBurst(self.position, self.defense_rocket.position))
-                        if random() < 0.5:
-                            self.defense_rocket.destroy_by_countermeasure("SHOT DOWN")
-                        else:
-                            gamehandler.add(FloatingText("MISSED", (200, 200, 140), self.defense_rocket.position))
+                        gamehandler.add(TracerBurst(self.position, self.defense_rocket, will_hit=(random() < 0.5), shooter=self))
                         self.defense_mode = None
                         self.defense_rocket = None
         elif self.defense_mode == "chaff_evade":
@@ -440,7 +436,7 @@ class Plane(GameObject):
         self.defense_charges -= 1
         use_chaff = (force_mode == "chaff") or (force_mode is None and random() < Plane.ARMY_CHAFF_SHARE)
         if use_chaff:
-            chaff = ChaffCloud(self.position.copy(), drift_dir=-self.direction)
+            chaff = ChaffCloud(self.position.copy(), drift_dir=-self.direction, source_plane=self)
             gamehandler.add(chaff)
             rocket.spoof_to_chaff(chaff)
             away = safe_normalize(self.position - rocket.position)
@@ -603,31 +599,98 @@ class CounterRocket(GameObject):
         self.time_since_smoke += pause_duration
 
 class TracerBurst(GameObject):
-    def __init__(self, start_pos: Vector2, end_pos: Vector2, lifetime: int = 260):
+    SPEED: float = 4.2
+    FIRE_INTERVAL_MS: int = 48
+    TOTAL_ROUNDS: int = 5
+    MAX_RANGE: float = 125.0
+
+    def __init__(
+        self,
+        start_pos: Vector2,
+        target_rocket: Rocket,
+        will_hit: bool = False,
+        shooter: Plane | None = None,
+    ):
         super().__init__(start_pos, 5)
-        self.lifetime = lifetime
-        self.spawntick = pg.time.get_ticks()
-        base_dir = safe_normalize(end_pos - start_pos)
-        if base_dir.length_squared() == 0:
-            base_dir = Vector2(1, 0)
-        dist = max(12.0, (end_pos - start_pos).length())
-        self.streaks: list[tuple[Vector2, Vector2]] = []
-        for spread in (-4.0, 0.0, 4.0):
-            d = base_dir.rotate(spread)
-            t0 = 0.1 + random() * 0.25
-            t1 = min(1.0, t0 + 0.35 + random() * 0.2)
-            self.streaks.append((start_pos + d * (dist * t0), start_pos + d * (dist * t1)))
+        self.origin: Vector2 = start_pos.copy()
+        self.target_rocket: Rocket = target_rocket
+        self.shooter: Plane | None = shooter
+        self.will_hit: bool = will_hit
+        self.hit_triggered: bool = False
+        self.rounds_fired: int = 0
+        self.last_fire_tick: int = pg.time.get_ticks() - TracerBurst.FIRE_INTERVAL_MS
+        self.rounds: list[dict] = []
+        self.fallback_dir: Vector2 = safe_normalize(target_rocket.position - start_pos)
+        if self.fallback_dir.length_squared() == 0:
+            self.fallback_dir = Vector2(1, 0)
+
+    def _spawn_round(self):
+        spawn_pos = self.shooter.position.copy() if (self.shooter is not None and self.shooter in gamehandler.get()) else self.origin.copy()
+        target_alive = self.target_rocket is not None and self.target_rocket in gamehandler.get()
+        if target_alive:
+            base_dir = safe_normalize(self.target_rocket.position - spawn_pos)
+            if base_dir.length_squared() == 0:
+                base_dir = self.fallback_dir
+            else:
+                self.fallback_dir = base_dir
+        else:
+            base_dir = self.fallback_dir
+
+        # Keep hitting round on target line; misses scatter slightly off-axis
+        if self.will_hit and self.rounds_fired == 1:
+            spread = 0.0
+        else:
+            spread = (random() - 0.5) * (5.0 if self.will_hit else 11.0)
+            if not self.will_hit and abs(spread) < 2.2:
+                spread = 2.8 if spread >= 0 else -2.8
+        direction = safe_normalize(base_dir.rotate(spread))
+        self.rounds.append({
+            "pos": spawn_pos,
+            "dir": direction,
+            "traveled": 0.0,
+        })
+        self.rounds_fired += 1
 
     def update(self):
-        if self.spawntick + self.lifetime <= pg.time.get_ticks():
+        now = pg.time.get_ticks()
+        while (
+            self.rounds_fired < TracerBurst.TOTAL_ROUNDS
+            and now - self.last_fire_tick >= TracerBurst.FIRE_INTERVAL_MS
+        ):
+            self.last_fire_tick += TracerBurst.FIRE_INTERVAL_MS
+            self._spawn_round()
+
+        target_alive = self.target_rocket is not None and self.target_rocket in gamehandler.get()
+        active_rounds: list[dict] = []
+        for r in self.rounds:
+            r["pos"] += r["dir"] * TracerBurst.SPEED
+            r["traveled"] += TracerBurst.SPEED
+            if (
+                self.will_hit
+                and not self.hit_triggered
+                and target_alive
+                and (r["pos"] - self.target_rocket.position).length() <= 7.0
+            ):
+                self.hit_triggered = True
+                self.target_rocket.destroy_by_countermeasure("SHOT DOWN")
+                target_alive = False
+                continue
+            if r["traveled"] < TracerBurst.MAX_RANGE and (r["pos"] - window_center).length() <= MAP_RADIUS:
+                active_rounds.append(r)
+        self.rounds = active_rounds
+
+        if self.rounds_fired >= TracerBurst.TOTAL_ROUNDS and not self.rounds:
             gamehandler.remove(self)
 
     def draw(self):
-        for p1, p2 in self.streaks:
-            pg.draw.line(screen, (255, 235, 130), p1, p2, 1)
+        for r in self.rounds:
+            tail = r["pos"] - r["dir"] * 10
+            mid = r["pos"] - r["dir"] * 4
+            pg.draw.line(screen, (255, 165, 50), tail, mid, 1)
+            pg.draw.line(screen, (255, 250, 190), mid, r["pos"], 2)
 
     def on_unpause(self, pause_duration: int):
-        self.spawntick += pause_duration
+        self.last_fire_tick += pause_duration
 
 class Explosion(GameObject):
     def __init__(self, position, radius: float = 10, damage_planes: bool = True):
@@ -671,50 +734,86 @@ class Smoke(GameObject):
         self.spawntick += pause_duration
 
 class ChaffCloud(GameObject):
-    def __init__(self, position: Vector2, drift_dir: Vector2 | None = None, lifetime: int = 4200):
+    PUFF_INTERVAL_MS: int = 90
+    TOTAL_PUFFS: int = 3
+
+    def __init__(
+        self,
+        position: Vector2,
+        drift_dir: Vector2 | None = None,
+        lifetime: int = 4200,
+        source_plane: Plane | None = None,
+    ):
         super().__init__(position, 2)
         self.direction: Vector2 = safe_normalize(drift_dir) if drift_dir is not None else Vector2(0, 0)
         self.speed: float = 0.03 if self.direction.length_squared() > 0 else 0.0
         self.lifetime: int = lifetime
         self.spawntick: int = pg.time.get_ticks()
+        self.source_plane: Plane | None = source_plane
+        self.puffs_spawned: int = 0
+        self.last_puff_tick: int = self.spawntick - ChaffCloud.PUFF_INTERVAL_MS
         self.particles: list[dict] = []
-        for _ in range(18):
+        self._emit_puff(self.position)
+
+    def _emit_puff(self, origin: Vector2):
+        for _ in range(8):
             angle = random() * 2.0 * math.pi
-            vel = Vector2(math.cos(angle), math.sin(angle)) * (0.04 + random() * 0.14)
+            vel = Vector2(math.cos(angle), math.sin(angle)) * (0.05 + random() * 0.16)
             self.particles.append({
-                "pos": self.position.copy(),
+                "pos": origin.copy(),
                 "vel": vel,
                 "angle": random() * 180.0,
-                "len": 2.0 + random() * 3.5,
-                "radius": 1.2 + random() * 2.2,
+                "spin": (random() - 0.5) * 3.0,
+                "len": 2.5 + random() * 4.0,
+                "radius": 1.4 + random() * 2.4,
                 "phase": random() * 10.0,
-                "tone": choice(((210, 235, 255), (255, 255, 255), (140, 215, 235))),
+                "tone": choice(((210, 235, 255), (255, 255, 255), (140, 220, 240))),
             })
+        self.puffs_spawned += 1
 
     def update(self):
-        age = pg.time.get_ticks() - self.spawntick
+        now = pg.time.get_ticks()
+        age = now - self.spawntick
         if age >= self.lifetime:
             gamehandler.remove(self)
             return
+        while (
+            self.puffs_spawned < ChaffCloud.TOTAL_PUFFS
+            and now - self.last_puff_tick >= ChaffCloud.PUFF_INTERVAL_MS
+        ):
+            self.last_puff_tick += ChaffCloud.PUFF_INTERVAL_MS
+            origin = (
+                self.source_plane.position.copy()
+                if self.source_plane is not None and self.source_plane in gamehandler.get()
+                else self.position
+            )
+            self._emit_puff(origin)
         self.position += self.direction * self.speed
         for p in self.particles:
             p["pos"] += p["vel"] + Vector2(random() - 0.5, random() - 0.5) * 0.12
             p["vel"] *= 0.985
+            p["angle"] += p["spin"]
 
     def draw(self):
         now = pg.time.get_ticks()
-        age_ratio = max(0.0, 1.0 - (now - self.spawntick) / self.lifetime)
+        age = now - self.spawntick
+        age_ratio = max(0.0, 1.0 - age / self.lifetime)
+        if age < 600:
+            bloom_r = 3 + (age / 600.0) * 14
+            bloom_col = (int(90 * (1.0 - age / 600.0)), int(180 * (1.0 - age / 600.0)), int(210 * (1.0 - age / 600.0)))
+            pg.draw.circle(screen, bloom_col, self.position, int(bloom_r), 1)
         for p in self.particles:
-            shimmer = 0.55 + 0.45 * math.sin(now * 0.025 + p["phase"])
+            shimmer = 0.5 + 0.5 * math.sin(now * 0.03 + p["phase"])
             scale = age_ratio * shimmer
             color = tuple(max(30, int(c * scale)) for c in p["tone"])
-            smoke_color = tuple(max(20, int(110 * age_ratio)) for _ in range(3))
-            pg.draw.circle(screen, smoke_color, p["pos"], max(1.0, p["radius"] * age_ratio))
+            smoke_val = max(20, int(105 * age_ratio))
+            pg.draw.circle(screen, (smoke_val, smoke_val + 8, smoke_val + 14), p["pos"], max(1.0, p["radius"] * age_ratio))
             offset = Vector2(p["len"] * 0.5, 0).rotate(p["angle"])
             pg.draw.line(screen, color, p["pos"] - offset, p["pos"] + offset, 1)
 
     def on_unpause(self, pause_duration: int):
         self.spawntick += pause_duration
+        self.last_puff_tick += pause_duration
 
 class Detection(GameObject):
     def __init__(self, position):
