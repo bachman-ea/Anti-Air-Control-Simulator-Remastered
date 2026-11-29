@@ -29,10 +29,14 @@ python -m unittest discover -s tests -v
 ## How to Play
 
 1. **Radar Sweep & 360° Airspace:** Aircraft enter from any angle around the circular map perimeter (`MAP_RADIUS = 265`) and become visible once detected inside the `245 px` radar sweep.
-2. **NO-FLY LIST (right panel):** Rules follow the format `COUNTRY.TYPE.ZONE`:
-   - `COUNTRY`: `DE`, `IT`, `PT`, `SI`, `FR`, `CZ`, `RF`, `UK`, `BY`, `TY`, `AZ`, `KZ`
+2. **NO-FLY LIST (right panel):** Rules follow the format `[+]COUNTRY.TYPE.ZONE[>SPEED]`:
+   - `COUNTRY`: `DE`, `IT`, `PT`, `SI`, `FR`, `CZ`, `RF`, `UK`, `BY`, `TY`, `AZ`, `KZ`, or `*` (all countries)
    - `TYPE`: `CIVIL`, `ARMY`, or `ALL`
    - `ZONE`: `ALL` (entire radar) or `CNR` (inner ring)
+   - `>SPEED`: optional minimum speed threshold (e.g. `>12` flags aircraft with `speed >= 0.12`, matching the `V` telemetry)
+   - `+` prefix (`ALLOW`): allied green-corridor exception that overrides matching `DENY` rules
+   - **Baseline doctrine:** `*.ARMY.CNR` is always active (military flights are barred from the central ring unless exempted by an `ALLOW` corridor).
+   - **Scenarios & Fairness:** Rules evolve through logical scenarios (country escalations, center exercises, allied corridors, speed limits). Newly added rules blink with `*` and include a 7-second exit grace period for aircraft already airborne.
 3. **Identification & Radio (`Alt`, 3s cooldown):**
    - Violators are **not** highlighted with a red circle automatically — you must check the **NO-FLY LIST** and hail targets via radio (`Alt`).
    - If a plane matches an active rule and refuses to cooperate (or is `ARMY`), radar marks it with a **red circle** (`HOSTILE` / `REFUSED`).
