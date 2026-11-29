@@ -532,7 +532,13 @@ class Rule:
         self.purpose: str = purpose
         self.zone: str = zone
 
-    
+    def overlaps(self, other: "Rule") -> bool:
+        if self.country != other.country:
+            return False
+        purpose_overlap = self.purpose == other.purpose or self.purpose == "ALL" or other.purpose == "ALL"
+        zone_overlap = self.zone == other.zone or self.zone == "ALL" or other.zone == "ALL"
+        return purpose_overlap and zone_overlap
+
     def check(self, plane: Plane):
         if self.zone == "CNR" and plane.rerouted:
             return
@@ -551,6 +557,17 @@ class FlyRuler:
     @staticmethod
     def countryes_get() -> list[str]:
         return FlyRuler.countryes
+
+    def rule_add(self, rule: Rule) -> bool:
+        if any(
+            i.country == rule.country and i.purpose == rule.purpose and i.zone == rule.zone
+            for i in self.rules
+        ):
+            return False
+        self.rules = [i for i in self.rules if not i.overlaps(rule)]
+        self.rules.append(rule)
+        self.check_planes()
+        return True
     
     def rule_add_random(self):
         for _ in range(50):
@@ -559,15 +576,7 @@ class FlyRuler:
                 choice(self.purposes) if random() <= 0.65 else "ALL",
                 choice(("ALL", "CNR")),
             )
-            duplicate = any(
-                i.country == rule.country
-                and (i.purpose == rule.purpose or i.purpose == "ALL")
-                and (i.zone == rule.zone or i.zone == "ALL")
-                for i in self.rules
-            )
-            if not duplicate:
-                self.rules.append(rule)
-                self.check_planes()
+            if self.rule_add(rule):
                 return
 
     def rule_remove_random(self):
