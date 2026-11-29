@@ -69,6 +69,17 @@ def safe_normalize(vec: Vector2) -> Vector2:
         return Vector2(0, 0)
     return vec.normalize()
 
+def turn_towards(current_dir: Vector2, target_dir: Vector2, max_angle_deg: float) -> Vector2:
+    cur = safe_normalize(current_dir)
+    tgt = safe_normalize(target_dir)
+    if cur.length_squared() == 0:
+        return tgt
+    if tgt.length_squared() == 0:
+        return cur
+    delta = (cur.angle_to(tgt) + 180.0) % 360.0 - 180.0
+    step = max(-max_angle_deg, min(max_angle_deg, delta))
+    return safe_normalize(cur.rotate(step))
+
 def compute_intercept_point(
     shooter_pos: Vector2,
     projectile_speed: float,
@@ -219,7 +230,7 @@ class Plane(GameObject):
         return (closest - window_center).length() <= H / 4
 
     def start_reroute(self):
-        r_safe = H / 4 + 25
+        r_safe = H / 4 + 28
         p_vec = self.position - window_center
         d_vec = self.destination - window_center
         a_p = math.atan2(p_vec.y, p_vec.x)
@@ -286,13 +297,13 @@ class Plane(GameObject):
         if (self.get_back): 
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
-                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.015), pg.math.lerp(self.direction.y, target.y, 0.015)))
+                self.direction = turn_towards(self.direction, target, 0.25 + self.speed * 1.8)
         elif (self.rerouted and self.reroute_waypoints):
-            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(5.0, self.speed * 4):
+            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(8.0, self.speed * 5):
                 self.reroute_waypoints.pop(0)
             target = safe_normalize(self.reroute_waypoints[0] - self.position)
             if target.length_squared() > 0:
-                self.direction = safe_normalize(Vector2(pg.math.lerp(self.direction.x, target.x, 0.25), pg.math.lerp(self.direction.y, target.y, 0.25)))
+                self.direction = turn_towards(self.direction, target, 0.55 + self.speed * 4.0)
 
     def draw(self):
         if ((window_center-self.position).length() > 245 or ((window_center-self.position).length() <= 245 and not self.spotted)): return
