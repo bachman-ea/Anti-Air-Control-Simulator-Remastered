@@ -246,6 +246,18 @@ class Plane(GameObject):
         closest = self.position + self.direction * proj
         return (closest - window_center).length() <= CENTER_ZONE_RADIUS
 
+    def start_return_to_nearest_border(self):
+        radial_out = safe_normalize(self.position - window_center)
+        if radial_out.length_squared() == 0:
+            radial_out = safe_normalize(-self.direction)
+            if radial_out.length_squared() == 0:
+                radial_out = Vector2(0, -1)
+        self.return_point = window_center + radial_out * (MAP_RADIUS + 10)
+        self.rerouted = False
+        self.reroute_waypoints.clear()
+        self.get_back = True
+        self.confirmed_violator = False
+
     def start_reroute(self):
         r_safe = CENTER_ZONE_RADIUS + 28
         p_vec = self.position - window_center
@@ -399,8 +411,7 @@ class Plane(GameObject):
         if self.allow_takedown:
             self.radio_attempted = True
             if self.purpose == "CIVIL" and self.allow_back:
-                self.get_back = True
-                self.confirmed_violator = False
+                self.start_return_to_nearest_border()
                 play_sound(sound_selection)
                 gamehandler.add(FloatingText("RTB", (0, 220, 255), self.position))
             else:
