@@ -1,8 +1,14 @@
 from abc import ABC, abstractmethod
 import math
+import os
+import sys
 import pygame as pg
 from random import random, randint, choice
 from pygame import Vector2
+
+def resource_path(relative_path: str) -> str:
+    base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, relative_path)
 
 # PyGame Configuration
 W, H = 600, 500
@@ -11,26 +17,51 @@ FPS = 60
 # PyGame initializing
 pg.init()
 pg.font.init()
-pg.mixer.init()
+
+audio_available: bool = True
+audio_muted: bool = False
+audio_volume: float = 0.35
+try:
+    pg.mixer.init()
+    pg.mixer.set_num_channels(16)
+except pg.error:
+    audio_available = False
 
 screen = pg.display.set_mode((W, H))
 pg.display.set_caption("Anti-Air Control Simulator Remastered")
-pg.display.set_icon(pg.image.load("assets/thumbnail.png"))
+pg.display.set_icon(pg.image.load(resource_path("assets/thumbnail.png")))
 clock = pg.time.Clock()
 
-sound_explosion: pg.mixer.Sound = pg.mixer.Sound("assets/explosion.wav")
-sound_selection: pg.mixer.Sound = pg.mixer.Sound("assets/selection.wav")
-sound_detection: pg.mixer.Sound = pg.mixer.Sound("assets/detection.wav")
-sound_rule_changed: pg.mixer.Sound = pg.mixer.Sound("assets/rule_changed.wav")
-sound_score_change: pg.mixer.Sound = pg.mixer.Sound("assets/score_change.wav")
+def load_sound(relative_path: str):
+    if not audio_available:
+        return None
+    sound = pg.mixer.Sound(resource_path(relative_path))
+    sound.set_volume(audio_volume)
+    return sound
 
-sound_mainchannel: pg.mixer.Channel = pg.mixer.Channel(0)
-sound_mainchannel.set_volume(0.01)
+sound_explosion = load_sound("assets/explosion.wav")
+sound_selection = load_sound("assets/selection.wav")
+sound_detection = load_sound("assets/detection.wav")
+sound_rule_changed = load_sound("assets/rule_changed.wav")
+sound_score_change = load_sound("assets/score_change.wav")
+
+def play_sound(sound):
+    if audio_available and not audio_muted and sound is not None:
+        sound.play()
+
+_FONT_CACHE: dict[int, pg.font.Font] = {}
+
+def get_font(size: int = 16) -> pg.font.Font:
+    font = _FONT_CACHE.get(size)
+    if font is None:
+        font = pg.font.SysFont("Arial", size, False, False)
+        _FONT_CACHE[size] = font
+    return font
 
 # Functions
 
-def renderText(text: str, color: tuple[int, int, int], position: Vector2):
-    content = pg.font.SysFont("Arial", 16, False, False).render(text, True, color)
+def renderText(text: str, color: tuple[int, int, int], position: Vector2, size: int = 16):
+    content = get_font(size).render(text, True, color)
     screen.blit(content, position)
 
 def safe_normalize(vec: Vector2) -> Vector2:
@@ -157,7 +188,7 @@ class Plane(GameObject):
             window_center+Vector2(math.cos(radar.radar_tick/Radar.radar_speed_tick), math.sin(radar.radar_tick/Radar.radar_speed_tick))*245,
             window_center+Vector2(math.cos((radar.radar_tick-200)/Radar.radar_speed_tick), math.sin((radar.radar_tick-200)/Radar.radar_speed_tick))*245)
             if (spotted): 
-                sound_mainchannel.play(sound_detection)
+                play_sound(sound_detection)
                 gamehandler.add(Detection(self.position))
             self.spotted = spotted
         if (not self.allow_takedown and (self.position-window_center).length()<=H/4): flyRuler.check_plane(self)
@@ -256,7 +287,7 @@ class Rocket(GameObject):
 class Explosion(GameObject):
     def __init__(self, position):
         super().__init__(position, 2)
-        sound_mainchannel.play(sound_explosion)
+        play_sound(sound_explosion)
         self.radius = 10
         targets = list(filter(lambda x: type(x) is Plane, gamehandler.get()))
         for target in targets:
@@ -378,11 +409,11 @@ class Score:
     
     def add(self, value: int):
         self.score += abs(value)
-        sound_mainchannel.play(sound_score_change)
+        play_sound(sound_score_change)
 
     def sub(self, value: int):
         self.score -= abs(value)
-        sound_mainchannel.play(sound_score_change)
+        play_sound(sound_score_change)
 
     def get(self) -> int:
         return self.score
@@ -409,7 +440,7 @@ class Radar:
         if (not (plane is None) and (plane.position - position).length() <= 10):
             self.selected_plane = plane
             plane.selected = True
-            sound_mainchannel.play(sound_selection)
+            play_sound(sound_selection)
 
     def launch_rocket(self):
         if self.selected_plane is None:
@@ -511,7 +542,7 @@ while play:
             else: flyRuler.rule_add_random()
         else: 
             flyRuler.rule_remove_random()
-        sound_mainchannel.play(sound_rule_changed)
+        play_sound(sound_rule_changed)
 
     gamehandler.update()
 
@@ -532,6 +563,8 @@ while play:
             if (event.key == pg.K_ESCAPE):
                 paused = True
                 paused_time = pg.time.get_ticks()
+            if (event.key == pg.K_m):
+                audio_muted = not audio_muted
             if (event.key == pg.K_r):
                 flyRuler.rule_add_random()
             elif (event.key == pg.K_d):
