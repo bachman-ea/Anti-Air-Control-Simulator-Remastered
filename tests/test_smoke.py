@@ -20,8 +20,9 @@ class SmokeTests(unittest.TestCase):
     def test_plane_creation_and_bounds(self):
         for _ in range(25):
             p = game.Plane()
-            self.assertGreaterEqual(p.return_point.x, 0)
-            self.assertLessEqual(p.return_point.x, game.W - 100)
+            self.assertAlmostEqual((p.position - game.window_center).length(), game.MAP_RADIUS - 2, delta=1.5)
+            self.assertAlmostEqual((p.destination - game.window_center).length(), game.MAP_RADIUS, delta=1.5)
+            self.assertGreater((p.return_point - game.window_center).length(), game.MAP_RADIUS)
             self.assertGreater(p.direction.length(), 0)
             self.assertFalse(p.confirmed_violator)
 
@@ -63,8 +64,8 @@ class SmokeTests(unittest.TestCase):
         self.assertTrue(p1.rerouted)
         self.assertFalse(p1.allow_takedown)
 
-        # Simulate safe exit after rerouting
-        p1.position = Vector2(-1, p1.start_side)
+        # Simulate safe exit beyond circular map boundary after rerouting
+        p1.position = game.window_center + Vector2(game.MAP_RADIUS + 5, 0)
         game.gamehandler.add(p1)
         p1.update()
         self.assertEqual(game.score.get(), 30)
@@ -136,8 +137,8 @@ class SmokeTests(unittest.TestCase):
 
     def test_cnr_reroute_bypasses_center_to_original_destination(self):
         plane = game.Plane()
-        plane.position = Vector2(250, 20)
-        plane.destination = Vector2(250, game.H)
+        plane.position = game.window_center + Vector2(0, -(game.MAP_RADIUS - 2))
+        plane.destination = game.window_center + Vector2(0, game.MAP_RADIUS)
         plane.direction = Vector2(0, 1)
         plane.speed = 0.15
         plane.start_reroute()
@@ -151,9 +152,10 @@ class SmokeTests(unittest.TestCase):
             steps += 1
 
         self.assertNotIn(plane, game.gamehandler.get())
-        self.assertGreater(min_dist, game.H / 4)
-        self.assertAlmostEqual(plane.position.x, plane.destination.x, delta=15)
-        self.assertGreaterEqual(plane.position.y, game.H)
+        self.assertGreater(min_dist, game.CENTER_ZONE_RADIUS)
+        self.assertGreater((plane.position - game.window_center).length(), game.MAP_RADIUS)
+        self.assertAlmostEqual(plane.position.x, plane.destination.x, delta=20)
+        self.assertAlmostEqual(plane.position.y, plane.destination.y, delta=20)
 
     def test_overlapping_rules_replace_existing(self):
         r1 = game.Rule("KZ", "CIVIL", "CNR")
@@ -197,7 +199,7 @@ class SmokeTests(unittest.TestCase):
         plane.on_message()
         self.assertTrue(plane.get_back)
 
-        plane.position = Vector2(-1, plane.start_side)
+        plane.position = game.window_center + Vector2(-(game.MAP_RADIUS + 5), 0)
         game.gamehandler.add(plane)
         plane.update()
         self.assertEqual(game.score.turned_back, 1)
