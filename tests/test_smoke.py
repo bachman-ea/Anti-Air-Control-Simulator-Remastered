@@ -415,6 +415,26 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(game.flyRuler.scenario_stage, 2)
         self.assertTrue(any(r.country == "KZ" and r.purpose == "CIVIL" and r.zone == "CNR" for r in game.flyRuler.rules))
 
+    def test_plane_status_labels_and_explosion_shockwave(self):
+        plane = game.Plane()
+        self.assertEqual(plane.get_status_label(), "UNKNOWN")
+        plane.radio_attempted = True
+        self.assertEqual(plane.get_status_label(), "CLEARED")
+        plane.rerouted = True
+        self.assertEqual(plane.get_status_label(), "REROUTED")
+        plane.get_back = True
+        self.assertEqual(plane.get_status_label(), "RTB")
+        plane.confirmed_violator = True
+        self.assertEqual(plane.get_status_label(), "HOSTILE")
+
+        exp = game.Explosion(game.window_center.copy(), radius=10, damage_planes=False)
+        game.gamehandler.add(exp)
+        for _ in range(60):
+            if exp not in game.gamehandler.get():
+                break
+            exp.update()
+        self.assertNotIn(exp, game.gamehandler.get())
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
