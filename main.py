@@ -373,6 +373,17 @@ class Plane(GameObject):
             if target.length_squared() > 0:
                 self.direction = turn_towards(self.direction, target, 0.35 + self.speed * 2.5)
 
+    def get_status_label(self) -> str:
+        if self.confirmed_violator:
+            return "HOSTILE"
+        if self.get_back:
+            return "RTB"
+        if self.rerouted:
+            return "REROUTED"
+        if self.radio_attempted:
+            return "CLEARED"
+        return "UNKNOWN"
+
     def draw(self):
         if ((window_center-self.position).length() > RADAR_VISION_RADIUS or ((window_center-self.position).length() <= RADAR_VISION_RADIUS and not self.spotted)): return
         if self.get_back:
@@ -391,9 +402,43 @@ class Plane(GameObject):
                 pg.draw.line(screen, (200, 0, 0), in1, in2)
                 pg.draw.line(screen, (0, 200, 0), in2, out2)
         else:
-            pg.draw.line(screen, (0, 200, 0), self.position, self.position+self.direction*20)
-        pg.draw.circle(screen, self.selected_color if self.selected else self.default_color, self.position, 2.5)
-        if (self.confirmed_violator): pg.draw.circle(screen, (255, 0, 0), self.position, 10, 2)
+            pg.draw.line(screen, (0, 180, 60), self.position, self.position+self.direction*18)
+
+        blip_color = self.selected_color if self.selected else (
+            (255, 195, 70) if self.purpose == "ARMY" else self.default_color
+        )
+        if self.purpose == "ARMY":
+            fwd = self.direction if self.direction.length_squared() > 0 else Vector2(0, -1)
+            side = fwd.rotate(90)
+            pts = [
+                self.position + fwd * 5,
+                self.position - fwd * 3 + side * 3.5,
+                self.position - fwd * 3 - side * 3.5,
+            ]
+            pg.draw.polygon(screen, blip_color, pts, 0 if self.selected else 1)
+        else:
+            px, py = int(self.position.x), int(self.position.y)
+            pg.draw.rect(screen, blip_color, pg.Rect(px - 3, py - 3, 6, 6), 1)
+            pg.draw.circle(screen, blip_color, self.position, 1.2)
+
+        if self.selected:
+            px, py = int(self.position.x), int(self.position.y)
+            b = 7
+            arm = 3
+            for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                cx, cy = px + sx * b, py + sy * b
+                pg.draw.line(screen, (255, 255, 255), (cx, cy), (cx - sx * arm, cy), 1)
+                pg.draw.line(screen, (255, 255, 255), (cx, cy), (cx, cy - sy * arm), 1)
+
+        if self.confirmed_violator:
+            pg.draw.circle(screen, (255, 0, 0), self.position, 10, 2)
+            tag_color = (255, 110, 110)
+        elif self.get_back or self.rerouted:
+            tag_color = (0, 210, 240)
+        else:
+            tag_color = (0, 185, 75)
+        spd = int(round(self.speed * 100))
+        renderText(f"{self.country}·{spd}", tag_color, self.position + Vector2(8, -7), size=10)
     
     def takedown(self):
         if (self.position-window_center).length() <= RADAR_RADIUS and self.spotted:
