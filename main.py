@@ -11,11 +11,13 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(base_dir, relative_path)
 
 # PyGame Configuration
-W, H = 600, 500
-PLAYFIELD_WIDTH = W - 100
-RADAR_RADIUS = H / 2
+W, H = 740, 520
+PANEL_WIDTH = 220
+PLAYFIELD_WIDTH = W - PANEL_WIDTH
+PANEL_X = PLAYFIELD_WIDTH + 12
+RADAR_RADIUS = 250
 RADAR_VISION_RADIUS = 245
-CENTER_ZONE_RADIUS = H / 4
+CENTER_ZONE_RADIUS = 125
 MAP_RADIUS = RADAR_VISION_RADIUS + 20
 FPS = 60
 
@@ -54,19 +56,20 @@ def play_sound(sound):
     if audio_available and not audio_muted and sound is not None:
         sound.play()
 
-_FONT_CACHE: dict[int, pg.font.Font] = {}
+_FONT_CACHE: dict[tuple[int, bool], pg.font.Font] = {}
 
-def get_font(size: int = 16) -> pg.font.Font:
-    font = _FONT_CACHE.get(size)
+def get_font(size: int = 16, bold: bool = False) -> pg.font.Font:
+    key = (size, bold)
+    font = _FONT_CACHE.get(key)
     if font is None:
-        font = pg.font.SysFont("Arial", size, False, False)
-        _FONT_CACHE[size] = font
+        font = pg.font.SysFont("consolas,couriernew,monospace", size, bold=bold)
+        _FONT_CACHE[key] = font
     return font
 
 # Functions
 
-def renderText(text: str, color: tuple[int, int, int], position: Vector2, size: int = 16):
-    content = get_font(size).render(text, True, color)
+def renderText(text: str, color: tuple[int, int, int], position: Vector2, size: int = 16, bold: bool = False):
+    content = get_font(size, bold=bold).render(text, True, color)
     screen.blit(content, position)
 
 def safe_normalize(vec: Vector2) -> Vector2:
@@ -198,7 +201,7 @@ class GameHandler:
         return closest
 
 class Plane(GameObject):
-    ARMY_DEFENSE_CHANCE: float = 0.40
+    ARMY_DEFENSE_CHANCE: float = 0.60
     ARMY_CHAFF_SHARE: float = 0.50
     ARMY_COUNTER_MISSILE_SHARE: float = 0.30
 
@@ -709,6 +712,8 @@ class Explosion(GameObject):
         super().__init__(position, 2)
         play_sound(sound_explosion)
         self.radius = radius
+        self.wave_radius = 2.0
+        self.max_wave = radius * 2.4
         if damage_planes:
             targets = list(filter(lambda x: type(x) is Plane, gamehandler.get()))
             for target in targets:
@@ -719,10 +724,17 @@ class Explosion(GameObject):
     
     def update(self):
         self.radius /= 1.1
-        if (self.radius <= 0.1): gamehandler.remove(self)
+        self.wave_radius += 1.6
+        if (self.radius <= 0.1 and self.wave_radius >= self.max_wave):
+            gamehandler.remove(self)
 
     def draw(self):
-        pg.draw.circle(screen, (255, 165, 0), self.position, self.radius)
+        if self.wave_radius < self.max_wave:
+            fade = max(0.0, 1.0 - self.wave_radius / self.max_wave)
+            wave_col = (int(255 * fade), int(185 * fade), int(70 * fade))
+            pg.draw.circle(screen, wave_col, self.position, int(self.wave_radius), 1)
+        if self.radius > 0.2:
+            pg.draw.circle(screen, (255, 165, 0), self.position, self.radius)
 
 class Smoke(GameObject):
     def __init__(self, position: Vector2, radius: float, lifetime: float):
@@ -843,8 +855,8 @@ class Detection(GameObject):
 class FloatingText(GameObject):
     def __init__(self, text: str, color: tuple[int, int, int], position: Vector2, lifetime: int = 1200):
         clamped = Vector2(
-            max(12, min(position.x, W - 150)),
-            max(14, min(position.y, H - 24)),
+            max(14, min(position.x, PLAYFIELD_WIDTH - 65)),
+            max(14, min(position.y, H - 36)),
         )
         super().__init__(clamped, 6)
         self.text = text
@@ -1185,6 +1197,7 @@ class Radar:
         self.selected_plane: Plane = None
         self.radar_tick: int = 0
         self.last_radio_tick: int = -Radar.RADIO_COOLDOWN_MS
+        self.sweep_surface: pg.Surface = pg.Surface((PLAYFIELD_WIDTH, H), pg.SRCALPHA)
 
     def update(self):
         self.radar_tick += 1000/FPS
@@ -1238,16 +1251,44 @@ class Radar:
         self.selected_plane.on_message()
 
     def draw(self):
+        # Polar grid lines and outer ring degree ticks
+        for deg in range(0, 360, 45):
+            rad = math.radians(deg)
+            end = window_center + Vector2(math.cos(rad), math.sin(rad)) * RADAR_RADIUS
+            pg.draw.line(screen, (0, 36, 0), window_center, end, 1)
+        for deg in range(0, 360, 15):
+            rad = math.radians(deg)
+            p_in = window_center + Vector2(math.cos(rad), math.sin(rad)) * (RADAR_RADIUS - (6 if deg % 45 == 0 else 3))
+            p_out = window_center + Vector2(math.cos(rad), math.sin(rad)) * RADAR_RADIUS
+            pg.draw.line(screen, (0, 95, 0), p_in, p_out, 1)
+
+        # Fading phosphor sweep trail
+        self.sweep_surface.fill((0, 0, 0, 0))
+        cur_ang = self.radar_tick / Radar.radar_speed_tick
+        trail_span = 0.50
+        slices = 10
+        for i in range(slices):
+            a0 = cur_ang - trail_span * ((i + 1) / slices)
+            a1 = cur_ang - trail_span * (i / slices)
+            alpha = int(70 * ((slices - i) / slices) ** 1.7)
+            pts = [
+                window_center,
+                window_center + Vector2(math.cos(a0), math.sin(a0)) * RADAR_VISION_RADIUS,
+                window_center + Vector2(math.cos(a1), math.sin(a1)) * RADAR_VISION_RADIUS,
+            ]
+            pg.draw.polygon(self.sweep_surface, (0, 210, 60, alpha), pts)
+        screen.blit(self.sweep_surface, (0, 0))
+
         pg.draw.circle(screen, (0, 150, 0), window_center, 3)
         if (not self.selected_plane is None):
-            renderText(f"{self.selected_plane.country}-{self.selected_plane.number}", (255, 255, 255), Vector2(W - 94, 38), size=14)
-            renderText(f"P:[{int(self.selected_plane.position.x):3d},{int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(W - 94, 53), size=13)
-            renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):03d},{int(self.selected_plane.direction.y*self.selected_plane.speed*100):03d}]", (255, 255, 255), Vector2(W - 94, 68), size=13)
-            renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(W - 94, 83), size=13)
+            renderText(f"{self.selected_plane.country}-{self.selected_plane.number}", (255, 255, 255), Vector2(PANEL_X, 38), size=14)
+            renderText(f"P:[{int(self.selected_plane.position.x):3d},{int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(PANEL_X, 53), size=13)
+            renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):03d},{int(self.selected_plane.direction.y*self.selected_plane.speed*100):03d}]", (255, 255, 255), Vector2(PANEL_X, 68), size=13)
+            renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(PANEL_X, 83), size=13)
             if self.selected_plane.confirmed_violator:
                 reason = flyRuler.get_violation_reason(self.selected_plane)
                 if reason:
-                    renderText(f"!{reason}", (255, 100, 100), Vector2(W - 94, 97), size=11)
+                    renderText(f"!{reason}", (255, 100, 100), Vector2(PANEL_X, 97), size=11)
             norm: Vector2 = safe_normalize(self.selected_plane.position - window_center)
             if norm.length_squared() > 0:
                 dist: float = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
@@ -1258,15 +1299,14 @@ class Radar:
             dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*RADAR_RADIUS
             pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
             pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
-        pg.draw.circle(screen, (0, 150, 0), window_center, RADAR_RADIUS, 5)
-        pg.draw.circle(screen, (0, 150, 0), window_center, CENTER_ZONE_RADIUS, 2)
-        pg.draw.line(screen, (0, 150, 0), window_center, window_center+Vector2(math.cos(self.radar_tick/Radar.radar_speed_tick), math.sin(self.radar_tick/Radar.radar_speed_tick))*RADAR_VISION_RADIUS)
-        pg.draw.line(screen, (0, 50, 0), window_center, window_center+Vector2(math.cos((self.radar_tick-200)/Radar.radar_speed_tick), math.sin((self.radar_tick-200)/Radar.radar_speed_tick))*RADAR_VISION_RADIUS)
+        pg.draw.circle(screen, (0, 150, 0), window_center, RADAR_RADIUS, 4)
+        pg.draw.circle(screen, (0, 130, 0), window_center, CENTER_ZONE_RADIUS, 2)
+        pg.draw.line(screen, (0, 200, 70), window_center, window_center+Vector2(math.cos(cur_ang), math.sin(cur_ang))*RADAR_VISION_RADIUS, 2)
     
 
 
 # Game Configuration
-window_center: Vector2 = Vector2(W/2-50, H/2)
+window_center: Vector2 = Vector2(PLAYFIELD_WIDTH / 2, H / 2)
 radar: Radar = Radar()
 gamehandler: GameHandler = GameHandler()
 flyRuler: FlyRuler = FlyRuler()
@@ -1430,12 +1470,12 @@ def main():
 
         # Draw
 
-        pg.draw.line(screen, (0, 150, 0), (W-100, 0), (W-100, H), 4)
+        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 0), (PLAYFIELD_WIDTH, H), 3)
         score_val = score.get()
         score_str = f"S:{score_val:07d}" if score_val >= 0 else f"S:-{abs(score_val):06d}"
-        renderText(score_str, (255, 255, 255), Vector2(W - 94, 8), size=15)
-        pg.draw.line(screen, (0, 150, 0), (W-100, 32), (W, 32), 4)
-        pg.draw.line(screen, (0, 150, 0), (W-100, 112), (W, 112), 4)
+        renderText(score_str, (255, 255, 255), Vector2(PANEL_X, 8), size=15)
+        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 32), (W, 32), 3)
+        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 112), (W, 112), 3)
 
         radar.draw()
         flyRuler.draw()
