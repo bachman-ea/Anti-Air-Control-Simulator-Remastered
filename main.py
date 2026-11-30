@@ -201,7 +201,7 @@ class GameHandler:
         return closest
 
 class Plane(GameObject):
-    ARMY_DEFENSE_CHANCE: float = 0.60
+    ARMY_DEFENSE_CHANCE: float = 0.80
     ARMY_CHAFF_SHARE: float = 0.50
     ARMY_COUNTER_MISSILE_SHARE: float = 0.30
 
@@ -233,12 +233,27 @@ class Plane(GameObject):
         self.refused_detour: bool = False
         self.allow_back: bool = True if random() <= (0.65 if self.purpose == "CIVIL" else 0.40) else False
         self.radio_attempted: bool = False
-        self.defense_charges: int = 1
+        self.chaff_ammo: int = 2
+        self.counter_missiles_ammo: int = 1
+        self.gun_bursts: int = 3
+        self.defense_engaged: bool | None = None
         self.defense_mode: str | None = None
         self.defense_rocket: "Rocket | None" = None
         self.defense_until: int = 0
+        self.defense_cooldown_until: int = 0
         self.evade_dir: Vector2 = Vector2(0, 0)
         self.spawn_tick: int = pg.time.get_ticks()
+
+    def has_defense_ammo(self) -> bool:
+        return (self.chaff_ammo > 0) or (self.counter_missiles_ammo > 0) or (self.gun_bursts > 0)
+
+    def incoming_rockets(self) -> list["Rocket"]:
+        threats = [
+            obj for obj in gamehandler.get()
+            if isinstance(obj, Rocket) and obj.target is self
+        ]
+        threats.sort(key=lambda r: (r.position - self.position).length_squared())
+        return threats
 
     def will_enter_center(self) -> bool:
         to_center = window_center - self.position
@@ -304,7 +319,8 @@ class Plane(GameObject):
         self.rerouted = True
 
     def update(self):
-        self.position += self.direction*self.speed
+        move_speed = self.speed * 1.35 if self.defense_mode is not None else self.speed
+        self.position += self.direction * move_speed
         if (self.position - window_center).length() > MAP_RADIUS:
             if (self.get_back or (self.rerouted and not self.allow_takedown)):
                 score.add(30)
@@ -332,9 +348,14 @@ class Plane(GameObject):
                 gamehandler.add(Detection(self.position))
             self.spotted = spotted
         if (not self.allow_takedown and (self.position-window_center).length()<=CENTER_ZONE_RADIUS): flyRuler.check_plane(self)
+        now = pg.time.get_ticks()
         if self.defense_mode in ("intercept_missile", "intercept_guns"):
-            now = pg.time.get_ticks()
-            if self.defense_rocket is None or self.defense_rocket not in gamehandler.get() or now >= self.defense_until:
+            if (
+                self.defense_rocket is None
+                or self.defense_rocket not in gamehandler.get()
+                or self.defense_rocket.target is not self
+                or now >= self.defense_until
+            ):
                 self.defense_mode = None
                 self.defense_rocket = None
             else:
@@ -343,20 +364,53 @@ class Plane(GameObject):
                     self.direction = turn_towards(self.direction, to_rocket, 1.1 + self.speed * 4.5)
                     angle_diff = abs((self.direction.angle_to(to_rocket) + 180.0) % 360.0 - 180.0)
                     dist = (self.defense_rocket.position - self.position).length()
-                    if self.defense_mode == "intercept_missile" and dist <= 165 and (angle_diff <= 25 or dist <= 28):
+                    if (
+                        self.defense_mode == "intercept_missile"
+                        and dist <= 165
+                        and (angle_diff <= 25 or dist <= 28)
+                        and self.counter_missiles_ammo > 0
+                    ):
                         gamehandler.add(CounterRocket(self.position + self.direction * 6, self.defense_rocket))
+                        self.counter_missiles_ammo -= 1
                         play_sound(sound_selection)
                         self.defense_mode = None
                         self.defense_rocket = None
-                    elif self.defense_mode == "intercept_guns" and dist <= 95 and (angle_diff <= 22 or dist <= 25):
+                        self.defense_cooldown_until = now + 500
+                        if self.incoming_rockets():
+                            self.direction = safe_normalize(self.direction.rotate(choice((-35, 35)))) or self.direction
+                    elif (
+                        self.defense_mode == "intercept_guns"
+                        and dist <= 95
+                        and (angle_diff <= 22 or dist <= 25)
+                        and self.gun_bursts > 0
+                    ):
                         gamehandler.add(TracerBurst(self.position, self.defense_rocket, will_hit=(random() < 0.5), shooter=self))
+                        self.gun_bursts -= 1
                         self.defense_mode = None
                         self.defense_rocket = None
+                        self.defense_cooldown_until = now + 450
+                        if self.incoming_rockets():
+                            self.direction = safe_normalize(self.direction.rotate(choice((-30, 30)))) or self.direction
         elif self.defense_mode == "chaff_evade":
-            if pg.time.get_ticks() >= self.defense_until:
+            if now >= self.defense_until:
                 self.defense_mode = None
             elif self.evade_dir.length_squared() > 0:
-                self.direction = turn_towards(self.direction, self.evade_dir, 0.9 + self.speed * 4.0)
+                weave_dir = self.evade_dir.rotate(math.sin(now * 0.008) * 18.0)
+                self.direction = turn_towards(self.direction, weave_dir, 0.95 + self.speed * 4.2)
+
+        if (
+            self.purpose == "ARMY"
+            and self.defense_engaged
+            and self.defense_mode is None
+            and now >= self.defense_cooldown_until
+            and self.has_defense_ammo()
+        ):
+            threats = self.incoming_rockets()
+            if threats:
+                self.on_missile_threat(threats[0])
+
+        if self.defense_mode is not None:
+            pass
         elif (self.get_back): 
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
@@ -490,41 +544,77 @@ class Plane(GameObject):
         gamehandler.add(FloatingText("CLEARED", (180, 180, 180), self.position))
 
     def on_missile_threat(self, rocket: "Rocket", force_mode: str | None = None):
-        if self.purpose != "ARMY" or self.defense_charges <= 0 or self.defense_mode is not None:
+        if self.purpose != "ARMY" or self.defense_mode is not None or not self.has_defense_ammo():
             return
-        if force_mode is None and random() > Plane.ARMY_DEFENSE_CHANCE:
-            return
+        if force_mode is not None:
+            self.defense_engaged = True
+        else:
+            if self.defense_engaged is None:
+                self.defense_engaged = (random() <= Plane.ARMY_DEFENSE_CHANCE)
+            if not self.defense_engaged:
+                return
 
-        self.defense_charges -= 1
-        use_chaff = (force_mode == "chaff") or (force_mode is None and random() < Plane.ARMY_CHAFF_SHARE)
-        if use_chaff:
+        if force_mode == "chaff":
+            if self.chaff_ammo <= 0:
+                return
+            chosen_mode = "chaff"
+        elif force_mode == "intercept_missile":
+            if self.counter_missiles_ammo <= 0:
+                return
+            chosen_mode = "intercept_missile"
+        elif force_mode == "intercept_guns":
+            if self.gun_bursts <= 0:
+                return
+            chosen_mode = "intercept_guns"
+        else:
+            options: list[tuple[str, float]] = []
+            if self.chaff_ammo > 0:
+                options.append(("chaff", Plane.ARMY_CHAFF_SHARE))
+            if self.counter_missiles_ammo > 0:
+                options.append(("intercept_missile", (1.0 - Plane.ARMY_CHAFF_SHARE) * Plane.ARMY_COUNTER_MISSILE_SHARE))
+            if self.gun_bursts > 0:
+                options.append(("intercept_guns", (1.0 - Plane.ARMY_CHAFF_SHARE) * (1.0 - Plane.ARMY_COUNTER_MISSILE_SHARE)))
+            if not options:
+                return
+            total_w = sum(w for _, w in options)
+            roll = random() * total_w
+            acc = 0.0
+            chosen_mode = options[-1][0]
+            for m, w in options:
+                acc += w
+                if roll <= acc:
+                    chosen_mode = m
+                    break
+
+        now = pg.time.get_ticks()
+        if chosen_mode == "chaff":
+            self.chaff_ammo -= 1
             chaff = ChaffCloud(self.position.copy(), drift_dir=-self.direction, source_plane=self)
             gamehandler.add(chaff)
             rocket.spoof_to_chaff(chaff)
             away = safe_normalize(self.position - rocket.position)
             if away.length_squared() == 0:
                 away = self.direction
-            opt1 = away.rotate(55)
-            opt2 = away.rotate(-55)
+            break_angle = choice((45, 65, 85))
+            opt1 = away.rotate(break_angle)
+            opt2 = away.rotate(-break_angle)
             self.evade_dir = opt1 if opt1.dot(self.direction) >= opt2.dot(self.direction) else opt2
             self.defense_mode = "chaff_evade"
-            self.defense_until = pg.time.get_ticks() + 2600
+            self.defense_until = now + randint(1800, 2400)
+            self.defense_cooldown_until = now + 700
             play_sound(sound_detection)
             return
 
         self.defense_rocket = rocket
-        self.defense_until = pg.time.get_ticks() + 5000
-        if force_mode == "intercept_missile":
-            self.defense_mode = "intercept_missile"
-        elif force_mode == "intercept_guns":
-            self.defense_mode = "intercept_guns"
-        else:
-            self.defense_mode = "intercept_missile" if random() < Plane.ARMY_COUNTER_MISSILE_SHARE else "intercept_guns"
+        self.defense_until = now + 5000
+        self.defense_mode = chosen_mode
 
     def on_unpause(self, pause_duration: int):
         self.spawn_tick += pause_duration
         if self.defense_mode is not None:
             self.defense_until += pause_duration
+        if self.defense_cooldown_until > 0:
+            self.defense_cooldown_until += pause_duration
 
 class Rocket(GameObject):
     IGNITION_MS: int = 2000
