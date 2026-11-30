@@ -1174,8 +1174,9 @@ class FlyRuler:
     
     def draw(self):
         now = pg.time.get_ticks()
-        x = W - 94
-        renderText("NO-FLY LIST", (255, 255, 255), Vector2(x, 118), size=14)
+        x = PANEL_X
+        renderText("NO-FLY LIST", (255, 255, 255), Vector2(x, 158), size=14, bold=True)
+        renderText("*NEW  +ALLOW  >SPD", (120, 155, 120), Vector2(x, 174), size=10)
         sorted_rules = sorted(
             self.rules,
             key=lambda r: (
@@ -1186,10 +1187,10 @@ class FlyRuler:
                 r.purpose,
             ),
         )
-        y = 140
+        y = 192
         drawn = 0
         for rule in sorted_rules:
-            if y + 20 > H - 16:
+            if y + 20 > H - 18:
                 break
             if rule.action == "ALLOW":
                 color = (80, 235, 120)
@@ -1204,7 +1205,7 @@ class FlyRuler:
                 if (now // 350) % 2 == 0:
                     label = f"*{label}"
                     color = (255, 255, 140)
-            renderText(label, color, Vector2(x, y), size=12)
+            renderText(label, color, Vector2(x, y), size=13)
             y += 20
             drawn += 1
         hidden = len(sorted_rules) - drawn
@@ -1326,24 +1327,39 @@ class Radar:
 
         pg.draw.circle(screen, (0, 150, 0), window_center, 3)
         if (not self.selected_plane is None):
-            renderText(f"{self.selected_plane.country}-{self.selected_plane.number}", (255, 255, 255), Vector2(PANEL_X, 38), size=14)
-            renderText(f"P:[{int(self.selected_plane.position.x):3d},{int(self.selected_plane.position.y):03d}]", (255, 255, 255), Vector2(PANEL_X, 53), size=13)
-            renderText(f"V:[{int(self.selected_plane.direction.x*self.selected_plane.speed*100):03d},{int(self.selected_plane.direction.y*self.selected_plane.speed*100):03d}]", (255, 255, 255), Vector2(PANEL_X, 68), size=13)
-            renderText(f"C:{self.selected_plane.purpose}", (255, 255, 255), Vector2(PANEL_X, 83), size=13)
-            if self.selected_plane.confirmed_violator:
-                reason = flyRuler.get_violation_reason(self.selected_plane)
+            p = self.selected_plane
+            spd = int(round(p.speed * 100))
+            hdg = int((math.degrees(math.atan2(p.direction.x, -p.direction.y))) % 360)
+            type_col = (255, 195, 70) if p.purpose == "ARMY" else (210, 235, 255)
+            status = p.get_status_label()
+            stat_col = (
+                (255, 100, 100) if status == "HOSTILE"
+                else ((0, 220, 255) if status in ("RTB", "REROUTED")
+                      else ((140, 230, 140) if status == "CLEARED" else (180, 180, 180)))
+            )
+            renderText(f"ID:   {p.country}-{p.number}", (255, 255, 255), Vector2(PANEL_X, 42), size=14, bold=True)
+            renderText(f"TYPE: {p.purpose}", type_col, Vector2(PANEL_X, 60), size=13)
+            renderText(f"POS:  [{int(p.position.x):3d}, {int(p.position.y):03d}]", (200, 220, 200), Vector2(PANEL_X, 76), size=13)
+            renderText(f"SPD:  {spd:2d}  HDG:{hdg:03d}", (255, 185, 70) if spd >= 12 else (200, 220, 200), Vector2(PANEL_X, 92), size=13)
+            renderText(f"STAT: {status}", stat_col, Vector2(PANEL_X, 108), size=13)
+            if p.confirmed_violator:
+                reason = flyRuler.get_violation_reason(p)
                 if reason:
-                    renderText(f"!{reason}", (255, 100, 100), Vector2(PANEL_X, 97), size=11)
+                    renderText(f"RULE: !{reason}", (255, 100, 100), Vector2(PANEL_X, 126), size=12)
             norm: Vector2 = safe_normalize(self.selected_plane.position - window_center)
             if norm.length_squared() > 0:
                 dist: float = (self.selected_plane.position-window_center).length()+math.sin(pg.time.get_ticks()/100)*10
                 pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
                 pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
-        elif not (mouse_position-window_center).length() == 0:
-            norm: Vector2 = (mouse_position-window_center).normalize()
-            dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*RADAR_RADIUS
-            pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
-            pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
+        else:
+            renderText("NO TARGET SELECTED", (120, 150, 120), Vector2(PANEL_X, 52), size=13)
+            renderText("Click blip on radar", (90, 120, 90), Vector2(PANEL_X, 72), size=12)
+            renderText("[ ] CIVIL   <> ARMY", (90, 120, 90), Vector2(PANEL_X, 92), size=12)
+            if not (mouse_position-window_center).length() == 0:
+                norm: Vector2 = (mouse_position-window_center).normalize()
+                dist: Vector2 = abs(math.sin(pg.time.get_ticks()/200))*RADAR_RADIUS
+                pg.draw.lines(screen, (0, 150, 0), True, [window_center, norm*RADAR_RADIUS+window_center+norm.rotate(90)*5, norm*RADAR_RADIUS+window_center-norm.rotate(90)*5])
+                pg.draw.line(screen, (0, 150, 0), window_center+norm*dist+norm.rotate(90)*dist*0.02, window_center+norm*dist-norm.rotate(90)*dist*0.02)
         pg.draw.circle(screen, (0, 150, 0), window_center, RADAR_RADIUS, 4)
         pg.draw.circle(screen, (0, 130, 0), window_center, CENTER_ZONE_RADIUS, 2)
         pg.draw.line(screen, (0, 200, 70), window_center, window_center+Vector2(math.cos(cur_ang), math.sin(cur_ang))*RADAR_VISION_RADIUS, 2)
@@ -1388,48 +1404,99 @@ flyRuler.init_baseline_rules()
 gamehandler.add(Plane())
 
 def draw_help_overlay():
-    box = pg.Rect(40, 68, 420, 355)
-    pg.draw.rect(screen, (10, 20, 10), box)
+    box = pg.Rect(PLAYFIELD_WIDTH // 2 - 220, H // 2 - 190, 440, 380)
+    pg.draw.rect(screen, (10, 20, 12), box)
     pg.draw.rect(screen, (0, 180, 0), box, 2)
     lines = [
-        ("CONTROLS & RULES (H to close)", (0, 255, 120), 16),
-        ("LMB: Select spotted plane on radar", (220, 220, 220), 14),
-        ("ALT: Radio target (3s cooldown)", (220, 220, 220), 14),
-        ("  - Identifies violator (red ring if hostile)", (180, 220, 180), 13),
-        ("  - Warns CNR target before center (+30 RTB)", (180, 220, 180), 13),
-        ("SPACE: Launch predictive intercept missile", (220, 220, 220), 14),
-        ("RMB: Detonate missile near cursor", (220, 220, 220), 14),
-        ("ESC: Pause   |   M: Mute   |   F5: Restart", (220, 220, 220), 14),
+        ("CONTROLS & RULES (H to close)", (0, 255, 120), 15),
+        ("LMB: Select spotted plane on radar", (220, 220, 220), 13),
+        ("ALT: Radio target (3s cooldown)", (220, 220, 220), 13),
+        ("  - Identifies violator (red ring if hostile)", (180, 220, 180), 12),
+        ("  - Warns CNR target before center (+30 RTB)", (180, 220, 180), 12),
+        ("SPACE: Launch predictive intercept missile", (220, 220, 220), 13),
+        ("RMB: Detonate missile near cursor", (220, 220, 220), 13),
+        ("ESC: Pause   |   M: Mute   |   F5: Restart", (220, 220, 220), 13),
         ("", (220, 220, 220), 8),
-        ("NO-FLY LIST FORMAT: COUNTRY.TYPE.ZONE", (0, 255, 120), 15),
-        ("TYPE: CIVIL / ARMY / ALL", (200, 200, 200), 14),
-        ("ZONE: ALL (whole radar) / CNR (inner ring)", (200, 200, 200), 14),
+        ("NO-FLY LIST: [+]COUNTRY.TYPE.ZONE[>SPD]", (0, 255, 120), 14),
+        ("  Square = CIVIL   |   Triangle = ARMY", (200, 220, 200), 12),
+        ("  +ALLOW = corridor  |  >12 = min speed", (80, 235, 120), 12),
+        ("  *.ARMY.CNR is always active by doctrine", (255, 185, 70), 12),
         ("", (220, 220, 220), 8),
-        ("Red ring appears only after radio check", (255, 120, 120), 14),
-        ("Wrong shootdown: -25 CIVIL / -60 ARMY", (255, 120, 120), 14),
-        ("Missed violator: -25   |   Legal exit: +10", (200, 200, 200), 14),
+        ("Red ring appears only after radio check", (255, 120, 120), 13),
+        ("Wrong shootdown: -25 CIVIL / -60 ARMY", (255, 120, 120), 13),
+        ("Missed violator: -25   |   Legal exit: +10", (200, 200, 200), 13),
     ]
     y = box.y + 12
     for text, color, size in lines:
         if text:
             renderText(text, color, Vector2(box.x + 14, y), size=size)
-        y += 20 if size >= 13 else 8
+        y += 21 if size >= 13 else (18 if size >= 12 else 8)
+
+def draw_briefing_overlay():
+    box = pg.Rect(PLAYFIELD_WIDTH // 2 - 210, H // 2 - 140, 420, 280)
+    pg.draw.rect(screen, (8, 18, 10), box)
+    pg.draw.rect(screen, (0, 200, 80), box, 2)
+    lines = [
+        ("ANTI-AIR CONTROL SIMULATOR", (0, 255, 120), 16, True),
+        ("MISSION BRIEFING", (180, 220, 180), 12, False),
+        ("", (0, 0, 0), 8, False),
+        ("1. Watch the radar & NO-FLY LIST on right.", (220, 235, 220), 13, False),
+        ("2. Select a plane (LMB) and hail via", (220, 235, 220), 13, False),
+        ("   radio (ALT) to confirm or warn (CNR).", (220, 235, 220), 13, False),
+        ("3. Fire interceptor (SPACE) at red-ring", (220, 235, 220), 13, False),
+        ("   hostiles. Use RMB to detonate early.", (220, 235, 220), 13, False),
+        ("4. ARMY jets may drop chaff or fire back!", (255, 185, 70), 13, False),
+        ("", (0, 0, 0), 10, False),
+        ("[ Press any key or click to start ]", (0, 255, 140), 13, True),
+    ]
+    y = box.y + 16
+    for text, color, size, is_bold in lines:
+        if text:
+            renderText(text, color, Vector2(box.x + 18, y), size=size, bold=is_bold)
+        y += 22 if size >= 13 else 12
 
 def draw_pause_overlay():
-    pause_box = pg.Rect((W - 100) / 2 - 120, H / 2 - 75, 240, 150)
-    pg.draw.rect(screen, (10, 20, 10), pause_box)
+    pause_box = pg.Rect(PLAYFIELD_WIDTH // 2 - 125, H // 2 - 75, 250, 150)
+    pg.draw.rect(screen, (10, 20, 12), pause_box)
     pg.draw.rect(screen, (0, 180, 0), pause_box, 2)
-    renderText("PAUSED", (255, 255, 255), Vector2(pause_box.x + 86, pause_box.y + 12), size=16)
+    renderText("PAUSED", (255, 255, 255), Vector2(pause_box.x + 95, pause_box.y + 12), size=16, bold=True)
     renderText(f"Takedowns: {score.takedowns}", (0, 255, 120), Vector2(pause_box.x + 20, pause_box.y + 42), size=14)
     renderText(f"Turned back (RTB): {score.turned_back}", (0, 220, 255), Vector2(pause_box.x + 20, pause_box.y + 62), size=14)
     renderText(f"Cleared safe: {score.cleared_safe}", (200, 200, 200), Vector2(pause_box.x + 20, pause_box.y + 82), size=14)
     renderText(f"Mistakes: {score.mistakes}", (255, 90, 90), Vector2(pause_box.x + 20, pause_box.y + 102), size=14)
-    renderText("[ESC] Resume   [F5] Restart", (180, 255, 180), Vector2(pause_box.x + 22, pause_box.y + 126), size=13)
+    renderText("[ESC] Resume  [F5] Restart", (180, 255, 180), Vector2(pause_box.x + 20, pause_box.y + 126), size=13)
 # Game Cycle
 def main():
     global last_plane, last_rule_change, paused, paused_time, show_help, audio_muted, mouse_position
     play = True
+    briefing_active = True
     while play:
+        while briefing_active:
+            for event in pg.event.get():
+                if event.type == pg.QUIT:
+                    briefing_active = False
+                    play = False
+                elif event.type in (pg.KEYDOWN, pg.MOUSEBUTTONDOWN):
+                    briefing_active = False
+                    now = pg.time.get_ticks()
+                    last_plane = now + randint(3000, 8000)
+                    last_rule_change = now + 2500
+                    radar.last_radio_tick = now - Radar.RADIO_COOLDOWN_MS
+
+            screen.fill((0, 0, 0))
+            pg.draw.rect(screen, (6, 12, 8), (PLAYFIELD_WIDTH, 0, PANEL_WIDTH, H))
+            pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 0), (PLAYFIELD_WIDTH, H), 3)
+            pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 34), (W, 34), 3)
+            pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 152), (W, 152), 3)
+            renderText("SCORE: 0", (255, 255, 255), Vector2(PANEL_X, 8), size=16, bold=True)
+            radar.draw()
+            flyRuler.draw()
+            draw_briefing_overlay()
+            clock.tick(FPS)
+            pg.display.flip()
+
+        if not play:
+            break
         # Pause
         while paused:
             for event in pg.event.get():
@@ -1514,26 +1581,33 @@ def main():
                         flyRuler.check_plane(plane)
 
         # Draw
-
+        pg.draw.rect(screen, (6, 12, 8), (PLAYFIELD_WIDTH, 0, PANEL_WIDTH, H))
         pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 0), (PLAYFIELD_WIDTH, H), 3)
         score_val = score.get()
-        score_str = f"S:{score_val:07d}" if score_val >= 0 else f"S:-{abs(score_val):06d}"
-        renderText(score_str, (255, 255, 255), Vector2(PANEL_X, 8), size=15)
-        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 32), (W, 32), 3)
-        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 112), (W, 112), 3)
+        score_str = f"SCORE: {score_val:+d}" if score_val != 0 else "SCORE: 0"
+        renderText(score_str, (255, 255, 255), Vector2(PANEL_X, 8), size=16, bold=True)
+        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 34), (W, 34), 3)
+        pg.draw.line(screen, (0, 150, 0), (PLAYFIELD_WIDTH, 152), (W, 152), 3)
 
         radar.draw()
         flyRuler.draw()
         screen.set_clip(pg.Rect(0, 0, PLAYFIELD_WIDTH - 2, H))
         gamehandler.draw()
         screen.set_clip(None)
+
         cd = radar.radio_cooldown_remaining()
-        radio_label = f"RADIO: {cd:.1f}s" if cd > 0 else "RADIO: READY"
-        radio_color = (255, 180, 0) if cd > 0 else (0, 200, 0)
-        renderText(radio_label, radio_color, Vector2(8, H - 34), size=13)
-        renderText("[LMB]Sel [SPC]Fire [ALT]Radio [H]Help [M]Mute", (0, 150, 0), Vector2(8, H - 18), size=12)
+        ratio = 1.0 - min(1.0, cd / (Radar.RADIO_COOLDOWN_MS / 1000.0))
+        bar_col = (0, 210, 80) if cd <= 0 else (255, 180, 0)
+        renderText("RADIO", bar_col, Vector2(10, H - 38), size=12)
+        bar_rect = pg.Rect(52, H - 35, 84, 8)
+        pg.draw.rect(screen, (20, 35, 20), bar_rect)
+        if ratio > 0:
+            pg.draw.rect(screen, bar_col, pg.Rect(bar_rect.x, bar_rect.y, int(bar_rect.width * ratio), bar_rect.height))
+        pg.draw.rect(screen, (0, 130, 0), bar_rect, 1)
+
+        renderText("[LMB]Sel [ALT]Radio [SPC]Fire [RMB]Det [H]Help [M]Mute [ESC]Pause", (0, 150, 0), Vector2(10, H - 18), size=11)
         if audio_muted:
-            renderText("[MUTED]", (255, 90, 90), Vector2(8, 8), size=13)
+            renderText("[MUTED]", (255, 90, 90), Vector2(10, 10), size=13, bold=True)
         if show_help:
             draw_help_overlay()
 
