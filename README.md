@@ -28,7 +28,7 @@ python -m unittest discover -s tests -v
 
 ## How to Play
 
-1. **Radar Sweep & 360° Airspace:** Aircraft enter from any angle around the circular map perimeter (`MAP_RADIUS = 265`) and become visible once detected inside the `245 px` radar sweep.
+1. **Radar Sweep & 360° Airspace:** Aircraft enter from any angle around the circular map perimeter (`MAP_RADIUS = 265`) and become visible once detected inside the `245 px` phosphor radar sweep. `CIVIL` flights appear as squares and `ARMY` jets as directional triangles with `COUNTRY·SPD` data tags.
 2. **NO-FLY LIST (right panel):** Rules follow the format `[+]COUNTRY.TYPE.ZONE[>SPEED]`:
    - `COUNTRY`: `DE`, `IT`, `PT`, `SI`, `FR`, `CZ`, `RF`, `UK`, `BY`, `TY`, `AZ`, `KZ`, or `*` (all countries)
    - `TYPE`: `CIVIL`, `ARMY`, or `ALL`
