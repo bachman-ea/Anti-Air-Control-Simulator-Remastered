@@ -242,7 +242,30 @@ class Plane(GameObject):
         self.defense_until: int = 0
         self.defense_cooldown_until: int = 0
         self.evade_dir: Vector2 = Vector2(0, 0)
+        self.jink_dir: Vector2 = Vector2(0, 0)
+        self.jink_until: int = 0
+        self.turn_rate: float = 0.0
         self.spawn_tick: int = pg.time.get_ticks()
+
+    def steer_towards(self, target_dir: Vector2, max_rate: float, accel: float, k_p: float = 0.14):
+        cur = safe_normalize(self.direction)
+        tgt = safe_normalize(target_dir)
+        if cur.length_squared() == 0:
+            self.direction = tgt
+            self.turn_rate = 0.0
+            return
+        if tgt.length_squared() == 0:
+            return
+        delta = (cur.angle_to(tgt) + 180.0) % 360.0 - 180.0
+        desired_rate = max(-max_rate, min(max_rate, delta * k_p))
+        rate_diff = desired_rate - self.turn_rate
+        if rate_diff > accel:
+            self.turn_rate += accel
+        elif rate_diff < -accel:
+            self.turn_rate -= accel
+        else:
+            self.turn_rate = desired_rate
+        self.direction = safe_normalize(cur.rotate(self.turn_rate))
 
     def has_defense_ammo(self) -> bool:
         return (self.chaff_ammo > 0) or (self.counter_missiles_ammo > 0) or (self.gun_bursts > 0)
@@ -361,7 +384,7 @@ class Plane(GameObject):
             else:
                 to_rocket = safe_normalize(self.defense_rocket.position - self.position)
                 if to_rocket.length_squared() > 0:
-                    self.direction = turn_towards(self.direction, to_rocket, 1.1 + self.speed * 4.5)
+                    self.steer_towards(to_rocket, 0.55 + self.speed * 2.5, 0.09 + self.speed * 0.42)
                     angle_diff = abs((self.direction.angle_to(to_rocket) + 180.0) % 360.0 - 180.0)
                     dist = (self.defense_rocket.position - self.position).length()
                     if (
@@ -377,7 +400,8 @@ class Plane(GameObject):
                         self.defense_rocket = None
                         self.defense_cooldown_until = now + 500
                         if self.incoming_rockets():
-                            self.direction = safe_normalize(self.direction.rotate(choice((-35, 35)))) or self.direction
+                            self.jink_dir = safe_normalize(self.direction.rotate(choice((-45, 45)))) or self.direction
+                            self.jink_until = now + 480
                     elif (
                         self.defense_mode == "intercept_guns"
                         and dist <= 95
@@ -390,13 +414,14 @@ class Plane(GameObject):
                         self.defense_rocket = None
                         self.defense_cooldown_until = now + 450
                         if self.incoming_rockets():
-                            self.direction = safe_normalize(self.direction.rotate(choice((-30, 30)))) or self.direction
+                            self.jink_dir = safe_normalize(self.direction.rotate(choice((-40, 40)))) or self.direction
+                            self.jink_until = now + 430
         elif self.defense_mode == "chaff_evade":
             if now >= self.defense_until:
                 self.defense_mode = None
             elif self.evade_dir.length_squared() > 0:
                 weave_dir = self.evade_dir.rotate(math.sin(now * 0.008) * 18.0)
-                self.direction = turn_towards(self.direction, weave_dir, 0.95 + self.speed * 4.2)
+                self.steer_towards(weave_dir, 0.45 + self.speed * 2.1, 0.07 + self.speed * 0.35)
 
         if (
             self.purpose == "ARMY"
@@ -411,21 +436,30 @@ class Plane(GameObject):
 
         if self.defense_mode is not None:
             pass
+        elif now < self.jink_until and self.jink_dir.length_squared() > 0:
+            self.steer_towards(self.jink_dir, 0.50 + self.speed * 2.2, 0.08 + self.speed * 0.38)
         elif (self.get_back): 
             target = safe_normalize(self.return_point - self.position)
             if target.length_squared() > 0:
-                self.direction = turn_towards(self.direction, target, 0.25 + self.speed * 1.8)
+                max_r = (0.24 + self.speed * 1.3) if self.purpose == "ARMY" else (0.18 + self.speed * 1.05)
+                self.steer_towards(target, max_r, 0.03 + self.speed * 0.14)
         elif (self.rerouted and self.reroute_waypoints):
-            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= max(8.0, self.speed * 5):
+            dist_center = (self.position - window_center).length()
+            capture_r = max(14.0, self.speed * 60) if dist_center >= CENTER_ZONE_RADIUS + 20 else max(8.0, self.speed * 5)
+            while len(self.reroute_waypoints) > 1 and (self.reroute_waypoints[0] - self.position).length() <= capture_r:
                 self.reroute_waypoints.pop(0)
             target = safe_normalize(self.reroute_waypoints[0] - self.position)
             if target.length_squared() > 0:
-                self.direction = turn_towards(self.direction, target, 0.95 + self.speed * 5.0)
+                if dist_center < CENTER_ZONE_RADIUS + 20:
+                    self.steer_towards(target, 0.95 + self.speed * 4.8, 0.25 + self.speed * 1.5, k_p=0.25)
+                else:
+                    self.steer_towards(target, 0.28 + self.speed * 1.6, 0.04 + self.speed * 0.20)
         else:
             dest_out = window_center + safe_normalize(self.destination - window_center) * (MAP_RADIUS + 10)
             target = safe_normalize(dest_out - self.position)
             if target.length_squared() > 0:
-                self.direction = turn_towards(self.direction, target, 0.35 + self.speed * 2.5)
+                max_r = (0.22 + self.speed * 1.2) if self.purpose == "ARMY" else (0.16 + self.speed * 0.95)
+                self.steer_towards(target, max_r, 0.025 + self.speed * 0.12)
 
     def get_status_label(self) -> str:
         if self.confirmed_violator:
@@ -615,6 +649,8 @@ class Plane(GameObject):
             self.defense_until += pause_duration
         if self.defense_cooldown_until > 0:
             self.defense_cooldown_until += pause_duration
+        if self.jink_until > 0:
+            self.jink_until += pause_duration
 
 class Rocket(GameObject):
     IGNITION_MS: int = 2000
