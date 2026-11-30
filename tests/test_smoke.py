@@ -216,23 +216,77 @@ class SmokeTests(unittest.TestCase):
         game.gamehandler.add(rocket)
         plane.on_missile_threat(rocket, force_mode="chaff")
 
-        self.assertEqual(plane.defense_charges, 0)
+        self.assertEqual(plane.chaff_ammo, 1)
         self.assertEqual(plane.defense_mode, "chaff_evade")
         self.assertIsInstance(rocket.target, game.ChaffCloud)
 
-        # Second missile cannot trigger another countermeasure on the same jet
+        # Second missile can deploy the second chaff charge
         rocket2 = game.Rocket(plane)
+        game.gamehandler.add(rocket2)
         plane.defense_mode = None
         plane.on_missile_threat(rocket2, force_mode="chaff")
-        self.assertIs(rocket2.target, plane)
+        self.assertEqual(plane.chaff_ammo, 0)
+        self.assertIsInstance(rocket2.target, game.ChaffCloud)
+
+        # Third chaff attempt fails once chaff_ammo is exhausted
+        rocket3 = game.Rocket(plane)
+        game.gamehandler.add(rocket3)
+        plane.defense_mode = None
+        plane.on_missile_threat(rocket3, force_mode="chaff")
+        self.assertIs(rocket3.target, plane)
 
         # CIVIL aircraft never deploy military countermeasures
         civil = game.Plane()
         civil.purpose = "CIVIL"
-        civil.defense_charges = 1
+        civil.chaff_ammo = 2
         r_civil = game.Rocket(civil)
         civil.on_missile_threat(r_civil, force_mode="chaff")
         self.assertIs(r_civil.target, civil)
+
+    def test_army_fights_multiple_missiles_until_ammo_exhausted(self):
+        self.assertAlmostEqual(game.Plane.ARMY_DEFENSE_CHANCE, 0.80)
+
+        plane = game.Plane()
+        plane.purpose = "ARMY"
+        plane.spotted = True
+        plane.position = game.window_center + Vector2(120, 0)
+        plane.direction = Vector2(-1, 0)
+        plane.defense_engaged = True
+        game.gamehandler.add(plane)
+
+        r1 = game.Rocket(plane)
+        r1.position = game.window_center + Vector2(80, 0)
+        r2 = game.Rocket(plane)
+        r2.position = game.window_center + Vector2(50, 0)
+        game.gamehandler.add(r1)
+        game.gamehandler.add(r2)
+
+        # incoming_rockets sorts closest first (r1 is 40px away, r2 is 70px away)
+        threats = plane.incoming_rockets()
+        self.assertEqual(threats, [r1, r2])
+
+        # Counter-missile consumes 1 counter_missiles_ammo
+        plane.on_missile_threat(r1, force_mode="intercept_missile")
+        self.assertEqual(plane.defense_mode, "intercept_missile")
+        plane.update()
+        self.assertEqual(plane.counter_missiles_ammo, 0)
+        self.assertIsNone(plane.defense_mode)
+
+        # Gun burst consumes 1 gun_bursts after turning to face r2
+        plane.on_missile_threat(r2, force_mode="intercept_guns")
+        self.assertEqual(plane.defense_mode, "intercept_guns")
+        for _ in range(40):
+            plane.update()
+            if plane.gun_bursts < 3:
+                break
+        self.assertEqual(plane.gun_bursts, 2)
+        self.assertIsNone(plane.defense_mode)
+
+        # Exhausting all ammo stops defense
+        plane.chaff_ammo = 0
+        plane.counter_missiles_ammo = 0
+        plane.gun_bursts = 0
+        self.assertFalse(plane.has_defense_ammo())
 
     def test_counter_rocket_intercepts_missile_safely(self):
         plane = game.Plane()
