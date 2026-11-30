@@ -489,6 +489,24 @@ class SmokeTests(unittest.TestCase):
             exp.update()
         self.assertNotIn(exp, game.gamehandler.get())
 
+    def test_smooth_plane_turning_inertia_and_no_heading_snap(self):
+        plane = game.Plane()
+        plane.direction = Vector2(1, 0)
+        plane.turn_rate = 0.0
+
+        # Bank-in ramps turn_rate by at most accel per frame instead of jumping to max_rate
+        plane.steer_towards(Vector2(0, 1), max_rate=0.40, accel=0.05)
+        self.assertAlmostEqual(plane.turn_rate, 0.05, places=5)
+        plane.steer_towards(Vector2(0, 1), max_rate=0.40, accel=0.05)
+        self.assertAlmostEqual(plane.turn_rate, 0.10, places=5)
+
+        # Eventually reaches target heading and settles turn_rate near 0
+        for _ in range(400):
+            plane.steer_towards(Vector2(0, 1), max_rate=0.40, accel=0.05)
+        self.assertAlmostEqual(plane.direction.x, 0.0, places=2)
+        self.assertAlmostEqual(plane.direction.y, 1.0, places=2)
+        self.assertLess(abs(plane.turn_rate), 0.05)
+
     def test_reset_game(self):
         game.score.add(50)
         game.flyRuler.rule_add_random()
